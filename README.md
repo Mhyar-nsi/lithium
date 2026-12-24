@@ -1,7 +1,7 @@
 # Lithium
 
 <p align="center">
-  <img src="Lithium%20Deployment%20Platform%20Logo.png" alt="Lithium — lightweight deployment platform" width="840">
+  <img src="docs/assets/branding/logo.png" alt="Lithium — lightweight deployment platform" width="840">
 </p>
 
 [![CI](https://github.com/Mhyar-nsi/lithium/actions/workflows/ci.yml/badge.svg)](https://github.com/Mhyar-nsi/lithium/actions/workflows/ci.yml)
@@ -342,15 +342,15 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and
 ## Brand assets
 
 <p align="center">
-  <img src="Monochrome%20Layered%20L%20Tech%20Emblem.png" alt="Lithium layered L emblem" width="320">
+  <img src="docs/assets/branding/emblem.png" alt="Lithium layered L emblem" width="320">
 </p>
 
 The layered **L** emblem and the graphite/silver palette are the visual identity
-of the project and are used by the dashboard theme. Both images live in the
-repository root:
+of the project and are used by the dashboard theme. Both images live in
+[`docs/assets/branding/`](docs/assets/branding/):
 
-- [Lithium Deployment Platform Logo.png](Lithium%20Deployment%20Platform%20Logo.png) — logo with wordmark for banners and documents
-- [Monochrome Layered L Tech Emblem.png](Monochrome%20Layered%20L%20Tech%20Emblem.png) — standalone emblem on a light background
+- [logo.png](docs/assets/branding/logo.png) — logo with wordmark for banners and documents
+- [emblem.png](docs/assets/branding/emblem.png) — standalone emblem on a light background
 
 ## Contributing
 
