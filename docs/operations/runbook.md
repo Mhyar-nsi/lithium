@@ -68,8 +68,13 @@ used for idle measurement). Example:
 ```
 
 Record the measured value together with the host kernel, CPU architecture and
-build commit. No idle-memory number is claimed in this repository without such
-a measurement; the design target is about 40 MiB RSS.
+build commit. The design target is about 40 MiB RSS.
+
+Example measurement: on Alpine Linux 3.24.3 (musl, x86_64) under the Linux
+6.18 WSL2 kernel, with a release build, no applications configured and the
+helper not running, `scripts/bench-idle.sh` reported `VmRSS: 6868 kB` (~6.7
+MiB), 3 threads and 15 open file descriptors after 10 seconds idle. Measure on
+your own distribution and workload before quoting a figure.
 
 ## Security incident checklist
 
