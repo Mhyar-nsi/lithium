@@ -6,6 +6,8 @@
 //! never accepts a command, executable path or filesystem path from the client.
 
 pub mod protocol;
+#[cfg(unix)]
+pub mod server;
 
 use std::fmt;
 use std::path::PathBuf;
@@ -165,6 +167,7 @@ impl UnixClient {
     pub fn request(&self, operation: protocol::Operation) -> PrivResult<protocol::OperationResult> {
         #[cfg(unix)]
         {
+            use std::io::Write as _;
             use std::os::unix::net::UnixStream;
             let mut stream = UnixStream::connect(&self.socket).map_err(|e| {
                 PrivError::Io(format!(

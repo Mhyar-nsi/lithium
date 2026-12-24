@@ -164,10 +164,8 @@ pub fn run_logged(
         while let Ok((is_err, line)) = rx.try_recv() {
             emit_line(logs, is_err, &line);
         }
-        if let Some(exit_status) = child.try_wait().map_err(LithiumError::from)? {
-            final_status = exit_status;
-            break;
-        }
+        // Check cancellation and timeout before reaping the child so a process
+        // that exits because of a cancellation is still reported as cancelled.
         if cancel.is_cancelled() && !cancelled {
             cancelled = true;
             terminate_process_group(pid);
@@ -183,6 +181,10 @@ pub fn run_logged(
                 force_kill(pid);
                 kill_deadline = None;
             }
+        }
+        if let Some(exit_status) = child.try_wait().map_err(LithiumError::from)? {
+            final_status = exit_status;
+            break;
         }
         std::thread::sleep(Duration::from_millis(25));
     }

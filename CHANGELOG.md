@@ -6,6 +6,13 @@ All notable changes to Lithium are documented in this file. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Report a cancelled process as cancelled even when it exits immediately after
+  termination is requested.
+- Build the privileged helper server as part of the library crate so Unix builds
+  resolve protocol and validation items correctly.
+
 ### Added
 
 - Initial workspace with `lithium-core`, `lithium-db`, `lithium-runtime`,

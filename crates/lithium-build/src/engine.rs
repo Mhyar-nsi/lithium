@@ -2197,15 +2197,9 @@ mod tests {
         std::fs::write(repo.join("source.txt"), "source").unwrap();
         let mut input = native_input("./server");
         input.repo_url = Some("https://github.com/example/app.git".into());
-        // Configure an explicit build command that copies a generated artifact.
-        input.build.build_command = Some(
-            if cfg!(windows) {
-                "echo built> app.bin"
-            } else {
-                "cp source.txt app.bin"
-            }
-            .to_string(),
-        );
+        // Configure an explicit build command that generates an artifact in the
+        // build source directory. Build commands run through the shell.
+        input.build.build_command = Some("echo built > app.bin".to_string());
         env.create_native_app("demo", &input);
         // Simulate an already checked-out repository by using the engine's git checkout
         // would require network, so run a deployment with a local bare repo through the
@@ -2221,7 +2215,7 @@ mod tests {
             app: &app,
             deployment_id: "dep",
             plan: &plan,
-            repo_dir: None,
+            repo_dir: Some(&repo),
             work_dir: &env.root.join("work"),
             release_dir: &release,
             build_env: &[],
@@ -2237,6 +2231,8 @@ mod tests {
         // No repository means the plan has a start command but no build command; the
         // builder creates an empty release.
         let artifacts = builder::build(&request).unwrap();
-        assert!(artifacts.release_dir.unwrap().exists());
+        let release = artifacts.release_dir.unwrap();
+        assert!(release.exists());
+        assert!(release.join("app.bin").exists());
     }
 }
