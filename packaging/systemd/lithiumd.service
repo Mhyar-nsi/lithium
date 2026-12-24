@@ -1,0 +1,31 @@
+[Unit]
+Description=Lithium control-plane daemon
+Documentation=https://github.com/Mhyar-nsi/lithium
+After=network-online.target lithium-privd.socket
+Wants=network-online.target lithium-privd.socket
+
+[Service]
+Type=simple
+User=lithium
+Group=lithium
+ExecStart=/usr/local/bin/lithiumd --config /etc/lithium/config.toml
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=30
+LimitNOFILE=65536
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/lithium /run/lithium
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=read-only
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

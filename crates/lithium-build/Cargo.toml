@@ -1,0 +1,22 @@
+[package]
+name = "lithium-build"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Build system and deployment engine for Lithium"
+
+[dependencies]
+chrono.workspace = true
+libc.workspace = true
+lithium-core.workspace = true
+lithium-db.workspace = true
+lithium-privd.workspace = true
+lithium-runtime.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true

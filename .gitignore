@@ -1,0 +1,44 @@
+# Rust build output
+/target/
+**/target/
+
+# Environment and secrets
+.env
+.env.*
+*.pem
+*.key
+*.crt
+*.p12
+
+# Databases
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Local runtime state
+/data/
+/logs/
+/run/
+/backups/
+*.log
+
+# Local test and tool artifacts
+.cache/
+tmp/
+*.tmp
+*.swp
+*~
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Node tooling (never required at runtime, ignored if used locally)
+node_modules/
+
+# Machine-specific configuration
+lithium.local.toml

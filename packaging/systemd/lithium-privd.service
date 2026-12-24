@@ -1,0 +1,27 @@
+[Unit]
+Description=Lithium privileged helper
+Documentation=https://github.com/Mhyar-nsi/lithium
+After=local-fs.target
+Requires=lithium-privd.socket
+
+[Service]
+Type=simple
+# Runs as root and accepts only the fixed operations of lithium-privd.
+ExecStart=/bin/sh -c 'exec /usr/local/bin/lithium-privd --socket /run/lithium/privd.sock --allow-uid "$(id -u lithium)"'
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/lithium /etc/lithium /run/lithium /etc/systemd/system
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_SETUID CAP_SETGID CAP_KILL
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+
+[Install]
+WantedBy=multi-user.target

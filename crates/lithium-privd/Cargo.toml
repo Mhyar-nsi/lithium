@@ -1,0 +1,18 @@
+[package]
+name = "lithium-privd"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Minimal privileged system-operation helper for Lithium"
+
+[[bin]]
+name = "lithium-privd"
+path = "src/main.rs"
+
+[dependencies]
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

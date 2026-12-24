@@ -1,0 +1,18 @@
+[package]
+name = "lithium-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Domain types, configuration and validation for Lithium"
+
+[dependencies]
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+uuid.workspace = true
+rusqlite.workspace = true
+libc.workspace = true

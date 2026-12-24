@@ -1,0 +1,60 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/lithium-core",
+    "crates/lithium-db",
+    "crates/lithium-runtime",
+    "crates/lithium-build",
+    "crates/lithium-privd",
+    "crates/lithiumd",
+    "crates/lithium-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+license = "MIT"
+repository = "https://github.com/Mhyar-nsi/lithium"
+authors = ["Mhyar-nsi"]
+description = "Lightweight, high-performance, open-source deployment platform"
+
+[workspace.dependencies]
+lithium-core = { path = "crates/lithium-core" }
+lithium-db = { path = "crates/lithium-db" }
+lithium-runtime = { path = "crates/lithium-runtime" }
+lithium-build = { path = "crates/lithium-build" }
+lithium-privd = { path = "crates/lithium-privd" }
+
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "form", "tokio", "matched-path"] }
+argon2 = "0.5"
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
+clap = { version = "4", features = ["derive", "env"] }
+hex = "0.4"
+hmac = "0.12"
+libc = "0.2"
+maud = "0.28"
+rand = "0.8"
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+sha2 = "0.10"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "time", "fs", "io-util", "sync", "process"] }
+tokio-stream = "0.1"
+toml = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"
+
+[profile.release.package."*"]
+opt-level = 3

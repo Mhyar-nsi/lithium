@@ -1,0 +1,14 @@
+[Unit]
+Description=Lithium privileged helper socket
+Documentation=https://github.com/Mhyar-nsi/lithium
+
+[Socket]
+ListenStream=/run/lithium/privd.sock
+SocketMode=0660
+SocketUser=root
+SocketGroup=lithium
+DirectoryMode=0750
+RemoveOnStop=true
+
+[Install]
+WantedBy=sockets.target

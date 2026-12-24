@@ -1,0 +1,42 @@
+[package]
+name = "lithiumd"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Lithium control-plane daemon"
+
+[lib]
+name = "lithiumd"
+path = "src/lib.rs"
+
+[[bin]]
+name = "lithiumd"
+path = "src/main.rs"
+
+[dependencies]
+argon2.workspace = true
+axum.workspace = true
+base64.workspace = true
+chrono.workspace = true
+hex.workspace = true
+hmac.workspace = true
+lithium-build.workspace = true
+lithium-core.workspace = true
+lithium-db.workspace = true
+lithium-privd.workspace = true
+lithium-runtime.workspace = true
+maud.workspace = true
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
