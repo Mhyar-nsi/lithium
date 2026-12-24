@@ -7,7 +7,7 @@ use lithium_db::AuditEntry;
 use lithium_runtime::types::RuntimeAvailability;
 use maud::{html, Html};
 
-use crate::views::{fmt_bytes, fmt_time, DomainRow};
+use crate::views::{fmt_bytes, fmt_time, tip, DomainRow};
 
 /// Built-in walkthrough for new operators.
 pub fn guide_page(privd_status: &str, caddy_enabled: bool, public_url: Option<&str>) -> Html {
@@ -179,12 +179,12 @@ pub fn servers_page(
             div class="card" {
                 div class="card-title" { "Platform services" }
                 dl class="kv" style="grid-template-columns: 140px 1fr" {
-                    dt { "Privileged helper" } dd { span class={"badge wrap " (if privd_status.starts_with("ok") { "ok" } else { "warn" })} { (privd_status) } }
+                    dt { "Privileged helper" } dd { span class={"badge " (if privd_status.starts_with("ok") { "ok" } else { "warn" })} { (tip(privd_status)) } }
                     dt { "Caddy integration" } dd { span class={"badge " (if caddy_enabled { "ok" } else { "" })} { (if caddy_enabled { "Enabled" } else { "Disabled" }) } }
-                    dt { "Database" } dd class="mono small" { (config.database_path().display()) }
-                    dt { "Data directory" } dd class="mono small" { (paths.data_dir.display()) }
-                    dt { "Config directory" } dd class="mono small" { (paths.etc_dir.display()) }
-                    dt { "Runtime directory" } dd class="mono small" { (paths.run_dir.display()) }
+                    dt { "Database" } dd class="mono small" { (tip(&config.database_path().display().to_string())) }
+                    dt { "Data directory" } dd class="mono small" { (tip(&paths.data_dir.display().to_string())) }
+                    dt { "Config directory" } dd class="mono small" { (tip(&paths.etc_dir.display().to_string())) }
+                    dt { "Runtime directory" } dd class="mono small" { (tip(&paths.run_dir.display().to_string())) }
                 }
             }
             div class="card" {
@@ -252,8 +252,8 @@ pub fn domains_page(rows: &[DomainRow], csrf: &str, caddy_enabled: bool) -> Html
                     tbody {
                         @for row in rows {
                             tr {
-                                td class="mono" { (row.domain.hostname) }
-                                td { a href={"/apps/" (row.domain.app_id) "?tab=domains"} { (row.app_name) } }
+                                td class="mono" { (tip(&row.domain.hostname)) }
+                                td { a href={"/apps/" (row.domain.app_id) "?tab=domains"} { (tip(&row.app_name)) } }
                                 td class="num" { (row.domain.port) }
                                 td {
                                     span class={"badge " (if row.domain.https { "ok" } else { "" })} {
@@ -322,10 +322,10 @@ pub fn settings_page(
                     }
                     dl class="kv" {
                         dt { "Listen address" } dd class="mono" { (config.bind) }
-                        dt { "Data directory" } dd class="mono small" { (config.data_dir.display()) }
-                        dt { "Configuration directory" } dd class="mono small" { (config.etc_dir.display()) }
-                        dt { "Runtime directory" } dd class="mono small" { (config.run_dir.display()) }
-                        dt { "Database" } dd class="mono small" { (config.database_path().display()) }
+                        dt { "Data directory" } dd class="mono small" { (tip(&config.data_dir.display().to_string())) }
+                        dt { "Configuration directory" } dd class="mono small" { (tip(&config.etc_dir.display().to_string())) }
+                        dt { "Runtime directory" } dd class="mono small" { (tip(&config.run_dir.display().to_string())) }
+                        dt { "Database" } dd class="mono small" { (tip(&config.database_path().display().to_string())) }
                         dt { "Worker threads" } dd { (config.worker_threads) }
                         dt { "Build concurrency" } dd { (config.build_concurrency) }
                         dt { "Build memory limit" } dd { (config.build_memory_mb) " MiB" }
@@ -355,7 +355,7 @@ pub fn settings_page(
                             thead { tr { th { "Backup file" } } }
                             tbody {
                                 @for file in backup_files.iter().take(10) {
-                                    tr { td class="mono small" { (file) } }
+                                    tr { td class="mono small" { (tip(file)) } }
                                 }
                             }
                         }
@@ -375,7 +375,7 @@ pub fn settings_page(
                                         td class="small muted nowrap" { (fmt_time(Some(entry.at))) }
                                         td class="small" { (entry.actor) }
                                         td class="mono small" { (entry.action) }
-                                        td class="small muted" { (entry.detail) }
+                                        td class="small muted" { (tip(&entry.detail)) }
                                     }
                                 }
                             }

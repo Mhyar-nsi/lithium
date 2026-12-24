@@ -375,7 +375,7 @@ pub async fn css_asset() -> Response {
     (
         [
             (header::CONTENT_TYPE, "text/css; charset=utf-8"),
-            (header::CACHE_CONTROL, "public, max-age=3600"),
+            (header::CACHE_CONTROL, "public, max-age=300"),
         ],
         views::CSS,
     )
@@ -389,7 +389,7 @@ pub async fn js_asset() -> Response {
                 header::CONTENT_TYPE,
                 "application/javascript; charset=utf-8",
             ),
-            (header::CACHE_CONTROL, "public, max-age=3600"),
+            (header::CACHE_CONTROL, "public, max-age=300"),
         ],
         views::JS,
     )

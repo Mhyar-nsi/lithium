@@ -17,6 +17,9 @@ All notable changes to Lithium are documented in this file. The format follows
 
 ### Added
 
+- Long dashboard values (repository URLs, webhook secrets, hostnames, paths,
+  release directories, audit details) are shown on one line with an ellipsis;
+  the full text opens in a tooltip on hover or keyboard focus.
 - Built-in dashboard **Guide** page (`/guide`) and written tutorial
   (`docs/guide/tutorial.md`) for first-time operators.
 - Graphite and silver dashboard theme built from the Lithium brand artwork,

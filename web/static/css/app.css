@@ -216,7 +216,34 @@ td.num { font-variant-numeric: tabular-nums; }
 .badge.warn { color: var(--warn); background: var(--warn-soft); border-color: transparent; }
 .badge.danger { color: var(--danger); background: var(--danger-soft); border-color: transparent; }
 .badge.info { color: var(--info); background: var(--accent-soft); border-color: transparent; }
-.badge.wrap { white-space: normal; overflow: visible; text-overflow: clip; text-align: left; align-items: flex-start; }
+.badge .tip { min-width: 0; vertical-align: middle; }
+.tip {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: bottom;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: help;
+}
+.tooltip {
+  position: fixed;
+  z-index: 1000;
+  max-width: min(460px, calc(100vw - 16px));
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--panel-2);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  box-shadow: 0 12px 32px -14px rgba(0, 0, 0, 0.85);
+  pointer-events: none;
+}
+.tooltip[hidden] { display: none; }
 .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; display: inline-block; flex: none; }
 
 .btn {

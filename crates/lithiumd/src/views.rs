@@ -13,6 +13,8 @@ use crate::forms::AppForm;
 
 pub const CSS: &str = include_str!("../../../web/static/css/app.css");
 pub const JS: &str = include_str!("../../../web/static/js/app.js");
+const CSS_URL: &str = concat!("/static/css/app.css?v=", env!("CARGO_PKG_VERSION"));
+const JS_URL: &str = concat!("/static/js/app.js?v=", env!("CARGO_PKG_VERSION"));
 
 /// Application row with runtime status for list and overview pages.
 pub struct AppView {
@@ -83,6 +85,15 @@ fn fmt_mb(mb: u64) -> String {
     }
 }
 
+/// Single-line value with an ellipsis. The full text appears in a tooltip on
+/// hover or keyboard focus.
+pub(crate) fn tip(value: &str) -> Html {
+    if value.is_empty() {
+        return html! { span class="muted" { "—" } };
+    }
+    html! { span class="tip" data-tip=(value) tabindex="0" { (value) } }
+}
+
 fn fmt_duration(start: DateTime<Utc>, end: Option<DateTime<Utc>>) -> String {
     let Some(end) = end else {
         return "running".to_string();
@@ -143,9 +154,9 @@ fn layout(title: &str, active: &str, user: Option<&User>, csrf: &str, content: H
                 meta name="viewport" content="width=device-width, initial-scale=1";
                 meta name="csrf-token" content=(csrf);
                 title { (title) " · Lithium" }
-                link rel="stylesheet" href="/static/css/app.css";
+                link rel="stylesheet" href=(CSS_URL);
                 link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230d0e11'/%3E%3Cpath d='M9 7h4v12l10-5.4v4L9 23z' fill='%23e4e6ea'/%3E%3Cpath d='M9 23l14-7.6v2.6L9 25.6z' fill='%23b9bdc4'/%3E%3C/svg%3E";
-                script src="/static/js/app.js" defer {}
+                script src=(JS_URL) defer {}
             }
             body {
                 @if let Some(user) = user {
@@ -296,6 +307,7 @@ pub fn overview_page(
         }
         _ => "Unavailable".to_string(),
     };
+    let helper_label = format!("Privileged helper: {privd_status}");
     let content = html! {
         div class="topbar" {
             div {
@@ -351,7 +363,7 @@ pub fn overview_page(
             div class="card" {
                 div class="card-title" { "Platform services" }
                 div class="stat-note" style="margin-top:4px" {
-                    span class={"badge wrap " (if privd_status.starts_with("ok") { "ok" } else { "warn" })} { "Privileged helper: " (privd_status) }
+                    span class={"badge " (if privd_status.starts_with("ok") { "ok" } else { "warn" })} { (tip(&helper_label)) }
                 }
                 div class="stat-note" style="margin-top:6px" {
                     span class={"badge " (if caddy_enabled { "ok" } else { "" })} { "Caddy: " (if caddy_enabled { "enabled" } else { "disabled" }) }
@@ -369,12 +381,12 @@ pub fn overview_page(
                         tbody {
                             @for view in apps.iter().take(8) {
                                 tr {
-                                    td { a href={"/apps/" (view.app.id)} { (view.app.name) } }
+                                    td { a href={"/apps/" (view.app.id)} { (tip(&view.app.name)) } }
                                     td { (view.app.runtime.label()) }
                                     td { (runtime_badge(view.status.state)) }
                                     td class="num" { (view.cpu_percent.map(|c| format!("{c:.1}%")).unwrap_or_else(|| "—".into())) }
                                     td class="num" { (fmt_bytes(view.status.memory_bytes)) }
-                                    td class="small" { (format_domains(&view.domains)) }
+                                    td class="small" { (tip(&format_domains(&view.domains))) }
                                     td class="small muted" { (fmt_time(view.app.last_deployed_at)) }
                                 }
                             }
@@ -457,12 +469,12 @@ pub fn apps_page(apps: &[AppView], _csrf: &str) -> Html {
                         @for view in apps {
                             tr {
                                 td {
-                                    a href={"/apps/" (view.app.id)} { strong { (view.app.name) } }
+                                    a href={"/apps/" (view.app.id)} { strong { (tip(&view.app.name)) } }
                                     div class="small muted mono" { (view.app.id) }
                                 }
                                 td { (view.app.runtime.label()) span class="small muted" { " · " (view.app.build_strategy.label()) } }
                                 td { (runtime_badge(view.status.state)) }
-                                td class="small" { (format_domains(&view.domains)) }
+                                td class="small" { (tip(&format_domains(&view.domains))) }
                                 td class="num" { (fmt_bytes(view.status.memory_bytes)) }
                                 td class="small muted" { (fmt_time(view.app.last_deployed_at)) }
                                 td {
@@ -793,14 +805,14 @@ fn app_overview_tab(view: &AppView, csrf: &str, data: &AppDetailData, latest_act
                     div class="card-title" { "Runtime status" }
                     div class="btn-row" {
                         (runtime_badge(view.status.state))
-                        span class="muted small" { (view.status.detail.clone().unwrap_or_default()) }
+                        span class="muted small" { (tip(&view.status.detail.clone().unwrap_or_default())) }
                     }
                     dl class="kv" style="margin-top:12px" {
                         dt { "Process ID" } dd class="mono" { (view.status.pid.map(|p| p.to_string()).unwrap_or_else(|| "—".into())) }
                         dt { "Memory usage" } dd { (fmt_bytes(view.status.memory_bytes)) }
                         dt { "CPU usage" } dd { (view.cpu_percent.map(|c| format!("{c:.1}%")).unwrap_or_else(|| "Unavailable".into())) }
                         dt { "Out-of-memory kill" } dd { (if view.status.oom_killed { "Detected" } else { "No" }) }
-                        dt { "Repository" } dd class="mono small" { (app.repo_url.clone().unwrap_or_else(|| "—".into())) }
+                        dt { "Repository" } dd class="mono small" { (tip(app.repo_url.as_deref().unwrap_or(""))) }
                         dt { "Branch" } dd class="mono" { (app.branch) }
                         dt { "Port" } dd { (app.port.map(|p| p.to_string()).unwrap_or_else(|| "—".into())) }
                         dt { "Last deployment" } dd { (fmt_time(app.last_deployed_at)) }
@@ -843,10 +855,10 @@ fn app_overview_tab(view: &AppView, csrf: &str, data: &AppDetailData, latest_act
                 div class="card" {
                     div class="card-title" { "Webhook" }
                     p class="small muted" { "Send repository push events to this URL. Requests are verified with the HMAC-SHA256 signature of the secret below." }
-                    div class="small mono" style="word-break:break-all;margin-bottom:8px" { (webhook_url) }
+                    div class="small mono" style="margin-bottom:8px" { (tip(&webhook_url)) }
                     @if let Some(secret) = &data.webhook_secret {
                         div class="small muted" { "Signing secret" }
-                        div class="mono small" style="word-break:break-all;margin-bottom:8px" { (secret) }
+                        div class="mono small" style="margin-bottom:8px" { (tip(secret)) }
                         div class="btn-row" {
                             button type="button" class="btn small" data-copy=(secret) { "Copy secret" }
                             form method="post" action={"/apps/" (app.id) "/webhook/rotate"} class="inline" data-confirm="Rotate the webhook secret? The old secret stops working immediately." {
@@ -862,7 +874,7 @@ fn app_overview_tab(view: &AppView, csrf: &str, data: &AppDetailData, latest_act
                         div class="small muted" { "No domains configured." }
                     } @else {
                         @for domain in &view.domains {
-                            div class="small" { span class="mono" { (domain.hostname) } " → port " (domain.port) }
+                            div class="small" { span class="mono" { (tip(&domain.hostname)) } " → port " (domain.port) }
                         }
                     }
                     a class="btn small" style="margin-top:8px" href={"/apps/" (app.id) "?tab=domains"} { "Manage domains" }
@@ -976,7 +988,7 @@ fn app_env_tab(app: &Application, csrf: &str, data: &AppDetailData) -> Html {
                             tr {
                                 td class="mono" { (var.key) }
                                 td class="mono small" {
-                                    @if var.is_secret { span class="badge" { "••••••••" } } @else { (var.value) }
+                                    @if var.is_secret { span class="badge" { "••••••••" } } @else { (tip(&var.value)) }
                                 }
                                 td class="small" { (var.scope.as_str()) }
                                 td class="small" { (if var.is_secret { "Secret" } else { "Plain" }) }
@@ -1045,7 +1057,7 @@ fn app_domains_tab(app: &Application, csrf: &str, data: &AppDetailData) -> Html 
                     tbody {
                         @for domain in &data.domains {
                             tr {
-                                td class="mono" { (domain.hostname) }
+                                td class="mono" { (tip(&domain.hostname)) }
                                 td class="num" { (domain.port) }
                                 td { span class={"badge " (if domain.https { "ok" } else { "" })} { (if domain.https { "Automatic HTTPS" } else { "HTTP only" }) } }
                                 td class="small muted" { (fmt_time(Some(domain.created_at))) }
@@ -1107,8 +1119,8 @@ fn app_storage_tab(app: &Application, csrf: &str, data: &AppDetailData) -> Html 
                     tbody {
                         @for volume in &data.volumes {
                             tr {
-                                td class="mono" { (volume.name) }
-                                td class="mono" { (volume.mount_path) }
+                                td class="mono" { (tip(&volume.name)) }
+                                td class="mono" { (tip(&volume.mount_path)) }
                                 td class="small" { "Volume" }
                                 td {
                                     form method="post" action={"/apps/" (app.id) "/volumes/" (volume.id) "/delete"} class="inline" data-confirm=(format!("Remove volume {} from this application? The data directory is kept.", volume.name)) {
@@ -1123,7 +1135,7 @@ fn app_storage_tab(app: &Application, csrf: &str, data: &AppDetailData) -> Html 
             }
             @if !app.build.persistent_dirs.is_empty() {
                 div class="small muted" style="margin-top:10px" {
-                    "Native persistent directories: " (app.build.persistent_dirs.join(", "))
+                    "Native persistent directories: " (tip(&app.build.persistent_dirs.join(", ")))
                 }
             }
         }
@@ -1191,7 +1203,7 @@ fn app_settings_tab(app: &Application, csrf: &str) -> Html {
             div class="section-head" { h2 { "Application settings" } a class="btn small" href={"/apps/" (app.id) "/edit"} { "Edit configuration" } }
             dl class="kv" {
                 dt { "Identifier" } dd class="mono" { (app.id) }
-                dt { "Description" } dd { (if app.description.is_empty() { "—" } else { &app.description }) }
+                dt { "Description" } dd { (tip(&app.description)) }
                 dt { "Created" } dd { (fmt_time(Some(app.created_at))) }
                 dt { "Updated" } dd { (fmt_time(Some(app.updated_at))) }
                 dt { "Enabled" } dd { (if app.enabled { "Yes" } else { "No" }) }
@@ -1228,7 +1240,7 @@ pub fn deployments_page(rows: &[DeploymentRow], total: u64, page: u32, page_size
                         @for row in rows {
                             tr {
                                 td class="mono" { a href={"/deployments/" (row.deployment.id)} { (short_id(&row.deployment.id)) } }
-                                td { a href={"/apps/" (row.deployment.app_id)} { (row.app_name) } }
+                                td { a href={"/apps/" (row.deployment.app_id)} { (tip(&row.app_name)) } }
                                 td { (deployment_badge(row.deployment.state)) }
                                 td class="small" { (row.deployment.trigger.as_str()) }
                                 td class="mono small" { (row.deployment.commit_sha.as_deref().map(|s| s[..s.len().min(10)].to_string()).unwrap_or_else(|| "—".into())) }
@@ -1288,7 +1300,7 @@ pub fn deployment_page(row: &DeploymentRow, log_text: &str, csrf: &str) -> Html 
             dl class="kv" {
                 dt { "State" } dd { (deployment_badge(dep.state)) }
                 dt { "Trigger" } dd { (dep.trigger.as_str()) }
-                dt { "Commit" } dd class="mono small" { (dep.commit_sha.clone().unwrap_or_else(|| "—".into())) }
+                dt { "Commit" } dd class="mono small" { (tip(dep.commit_sha.as_deref().unwrap_or(""))) }
                 dt { "Started" } dd { (fmt_time(Some(dep.started_at))) }
                 dt { "Finished" } dd { (fmt_time(dep.finished_at)) }
                 dt { "Duration" } dd { (fmt_duration(dep.started_at, dep.finished_at)) }
@@ -1297,8 +1309,8 @@ pub fn deployment_page(row: &DeploymentRow, log_text: &str, csrf: &str) -> Html 
                         a href={"/deployments/" (previous)} { (short_id(previous)) }
                     } @else { "—" }
                 }
-                dt { "Release directory" } dd class="mono small" { (dep.release_dir.clone().unwrap_or_else(|| "—".into())) }
-                dt { "Image" } dd class="mono small" { (dep.image.clone().unwrap_or_else(|| "—".into())) }
+                dt { "Release directory" } dd class="mono small" { (tip(dep.release_dir.as_deref().unwrap_or(""))) }
+                dt { "Image" } dd class="mono small" { (tip(dep.image.as_deref().unwrap_or(""))) }
             }
         }
         div class="section" {

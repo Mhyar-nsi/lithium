@@ -100,6 +100,62 @@
     });
   }
 
+  function initTooltips() {
+    var bubble = null;
+    var active = null;
+
+    function ensureBubble() {
+      if (!bubble) {
+        bubble = document.createElement('div');
+        bubble.className = 'tooltip';
+        bubble.setAttribute('role', 'tooltip');
+        bubble.hidden = true;
+        document.body.appendChild(bubble);
+      }
+      return bubble;
+    }
+
+    function place(target) {
+      var el = ensureBubble();
+      var rect = target.getBoundingClientRect();
+      var margin = 8;
+      var width = el.offsetWidth;
+      var height = el.offsetHeight;
+      var left = rect.left + rect.width / 2 - width / 2;
+      left = Math.max(margin, Math.min(left, window.innerWidth - width - margin));
+      var top = rect.top - height - 8;
+      if (top < margin) top = rect.bottom + 8;
+      el.style.left = Math.round(left) + 'px';
+      el.style.top = Math.round(top) + 'px';
+    }
+
+    function show(target) {
+      var text = target.getAttribute('data-tip');
+      if (!text) return;
+      active = target;
+      var el = ensureBubble();
+      el.textContent = text;
+      el.hidden = false;
+      place(target);
+    }
+
+    function hide(target) {
+      if (target && target !== active) return;
+      active = null;
+      if (bubble) bubble.hidden = true;
+    }
+
+    document.querySelectorAll('[data-tip]').forEach(function (target) {
+      target.addEventListener('mouseenter', function () { show(target); });
+      target.addEventListener('mouseleave', function () { hide(target); });
+      target.addEventListener('focus', function () { show(target); });
+      target.addEventListener('blur', function () { hide(target); });
+      target.addEventListener('click', function () { hide(target); });
+    });
+    window.addEventListener('scroll', function () { hide(); }, true);
+    window.addEventListener('resize', function () { hide(); });
+  }
+
   function initAutoRefresh() {
     var nodes = document.querySelectorAll('[data-refresh-seconds]');
     nodes.forEach(function (node) {
@@ -114,6 +170,7 @@
     initConfirm();
     initCopy();
     initLogStreams();
+    initTooltips();
     initAutoRefresh();
   });
 })();
