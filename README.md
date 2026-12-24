@@ -1,5 +1,9 @@
 # Lithium
 
+<p align="center">
+  <img src="Lithium%20Deployment%20Platform%20Logo.png" alt="Lithium — lightweight deployment platform" width="840">
+</p>
+
 [![CI](https://github.com/Mhyar-nsi/lithium/actions/workflows/ci.yml/badge.svg)](https://github.com/Mhyar-nsi/lithium/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Rust 1.80+](https://img.shields.io/badge/rust-1.80%2B-orange.svg)](rust-toolchain.toml)
@@ -117,6 +121,14 @@ For public access, put a TLS reverse proxy in front, set `allow_public_bind =
 true` and `cookie_secure = true`, and optionally enable Lithium's own Caddy
 integration for application domains.
 
+## Learn Lithium
+
+New to Lithium? The dashboard has a built-in **Guide** page (`/guide`) with a
+step-by-step walkthrough: install, create an application, deploy and read the
+log, set secret environment variables, add a domain with HTTPS, connect a
+webhook, roll back and restore a backup. The same material, with more detail
+and explanations, is in the [tutorial](docs/guide/tutorial.md).
+
 ## Using the CLI
 
 ```bash
@@ -203,7 +215,12 @@ vanilla JS file; CSP allows scripts from `self` only).
   cancel/rollback actions.
 - **Servers** — runtime and privileged-helper status.
 - **Domains** — all configured domains in one place.
+- **Guide** — built-in tutorial with the first-deployment steps, strategy
+  overview, CLI cheat sheet and troubleshooting notes.
 - **Settings** — change password, create a database backup, view audit events.
+
+The interface uses a graphite and silver theme that matches the Lithium brand
+artwork, with light and dark modes (a toggle is in the sidebar).
 
 ## Configuration
 
@@ -310,6 +327,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and
 
 ## Documentation
 
+- [Tutorial: deploy your first application](docs/guide/tutorial.md)
 - [Architecture overview](docs/architecture/overview.md)
 - [Privileged helper protocol](docs/architecture/privileged-helper.md)
 - [Security model](docs/architecture/security.md)
@@ -320,6 +338,19 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and
 - [Development setup](docs/development/setup.md)
 - [Architecture decision records](docs/adr/0001-native-systemd-first.md)
 - [Changelog](CHANGELOG.md)
+
+## Brand assets
+
+<p align="center">
+  <img src="Monochrome%20Layered%20L%20Tech%20Emblem.png" alt="Lithium layered L emblem" width="320">
+</p>
+
+The layered **L** emblem and the graphite/silver palette are the visual identity
+of the project and are used by the dashboard theme. Both images live in the
+repository root:
+
+- [Lithium Deployment Platform Logo.png](Lithium%20Deployment%20Platform%20Logo.png) — logo with wordmark for banners and documents
+- [Monochrome Layered L Tech Emblem.png](Monochrome%20Layered%20L%20Tech%20Emblem.png) — standalone emblem on a light background
 
 ## Contributing
 

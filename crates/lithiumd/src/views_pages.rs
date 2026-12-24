@@ -9,6 +9,141 @@ use maud::{html, Html};
 
 use crate::views::{fmt_bytes, fmt_time, DomainRow};
 
+/// Built-in walkthrough for new operators.
+pub fn guide_page(privd_status: &str, caddy_enabled: bool, public_url: Option<&str>) -> Html {
+    let helper_ok = privd_status.starts_with("ok");
+    let base_url = public_url.unwrap_or("http://127.0.0.1:8080");
+    html! {
+        div class="topbar" {
+            div {
+                h1 { "Guide" }
+                div class="subtitle" { "Learn Lithium in a few minutes: install, deploy, connect a domain and recover" }
+            }
+            div class="btn-row" {
+                a class="btn primary" href="/apps/new" { "Create your first application" }
+            }
+        }
+        @if !helper_ok {
+            div class="notice warn" {
+                "The privileged helper is not reachable (" (privd_status) "). You can browse the dashboard, but deployments and start/stop need Lithium installed on a Linux host with systemd (" code { "sudo lithium install" } ")."
+            }
+        }
+        div class="card" {
+            h2 { "Your first deployment" }
+            p class="small muted" style="margin:6px 0 14px" {
+                "Follow the steps in order. Each step links to the page where you do the work."
+            }
+            div class="guide-steps" {
+                div class="guide-step" {
+                    div class="step-num" { "1" }
+                    div {
+                        h2 { "Install Lithium on the server" }
+                        p { "On a Linux host with systemd, build the workspace and run the installer once as root. It creates the service user, directories, configuration file and systemd units." }
+                        pre class="snippet" { "cargo build --workspace --release\nsudo ./target/release/lithium install\nlithium doctor" }
+                        p { "The dashboard listens on 127.0.0.1:8080. Use an SSH tunnel for access: " code { "ssh -L 8080:127.0.0.1:8080 user@server" } "." }
+                    }
+                }
+                div class="guide-step" {
+                    div class="step-num" { "2" }
+                    div {
+                        h2 { "Add an application" }
+                        p { "Open " a href="/apps/new" { "Applications → New application" } ". Give the Git repository URL, branch, start command and the port your process listens on. Pick the build strategy that matches the project: " code { "native" } " for a normal long-running process, " code { "static" } " for a plain website, or " code { "dockerfile" } "/" code { "compose" } "/" code { "railpack" } " when a container runtime is available." }
+                        p { "The same is possible from the CLI:" }
+                        pre class="snippet" { "lithium app create --name \"My API\" \\\n  --repo https://github.com/you/api.git --branch main \\\n  --strategy native --start-command \"./server --port \\$PORT\" \\\n  --port 3000 --health-path /healthz" }
+                    }
+                }
+                div class="guide-step" {
+                    div class="step-num" { "3" }
+                    div {
+                        h2 { "Deploy and watch the log" }
+                        p { "Press " strong { "Deploy" } " on the application page. Lithium queues the deployment, clones the repository, builds, copies an immutable release, starts it and waits for the health check. The deployment page streams the log live and you can cancel at any time." }
+                        pre class="snippet" { "lithium app deploy <app-id> --watch" }
+                        p { "If the health check fails, Lithium restores the previous release automatically and the error is shown on the deployment." }
+                    }
+                }
+                div class="guide-step" {
+                    div class="step-num" { "4" }
+                    div {
+                        h2 { "Configure environment variables" }
+                        p { "Open the " strong { "Environment" } " tab. Mark passwords and API keys as secret: the value is stored and masked, and it is never returned by the API or the HTML again. Choose whether a variable is used at build time, runtime, or both." }
+                        pre class="snippet" { "lithium app env set <app-id> DATABASE_URL postgres://... --secret --scope runtime" }
+                    }
+                }
+                div class="guide-step" {
+                    div class="step-num" { "5" }
+                    div {
+                        h2 { "Serve a domain with HTTPS" }
+                        p { "Point an A/AAAA DNS record at the server, open the " strong { "Domains" } " tab and add the hostname. Caddy obtains and renews the certificate when the Caddy integration is enabled." }
+                        @if caddy_enabled {
+                            p { span class="badge ok" { "Caddy integration is enabled on this server" } }
+                        } @else {
+                            p { span class="badge warn" { "Caddy integration is disabled" } " Set " code { "[caddy] enabled = true" } " in " code { "/etc/lithium/config.toml" } " and restart " code { "lithiumd" } " to route domains. Until then, domains are stored but not served." }
+                        }
+                        pre class="snippet" { "lithium app domains add <app-id> app.example.com" }
+                    }
+                }
+                div class="guide-step" {
+                    div class="step-num" { "6" }
+                    div {
+                        h2 { "Deploy on every push" }
+                        p { "The application overview shows the webhook URL and signing secret. Add them in GitHub, Gitea or GitLab with " code { "Content type: application/json" } " and push events. Requests are verified with HMAC-SHA256 and replays are ignored. Rotate the secret if it leaks." }
+                        div class="small mono muted" style="margin-bottom:6px" { (base_url.trim_end_matches('/')) "/webhooks/<app-id>" }
+                        pre class="snippet" { "lithium app webhook <app-id>\nlithium app webhook-rotate <app-id>" }
+                    }
+                }
+                div class="guide-step" {
+                    div class="step-num" { "7" }
+                    div {
+                        h2 { "Roll back and keep data" }
+                        p { "Every successful deployment stays available. Use " strong { "Roll back" } " on the Deployments tab to start an earlier release. Persistent directories are linked into each release, so uploads and databases survive deploys and rollbacks." }
+                        pre class="snippet" { "lithium deployments list --app <app-id>\nlithium app rollback <app-id> <deployment-id>\nlithium app logs <app-id> --lines 200" }
+                    }
+                }
+                div class="guide-step" {
+                    div class="step-num" { "8" }
+                    div {
+                        h2 { "Back up and restore" }
+                        p { "Take a consistent SQLite backup from " a href="/settings" { "Settings" } " or the CLI. Backups live in the data directory with owner-only permissions." }
+                        pre class="snippet" { "lithium backup create\nsudo systemctl stop lithiumd\nlithium backup restore <file> --yes\nsudo systemctl start lithiumd" }
+                    }
+                }
+            }
+        }
+        div class="section guide-grid" {
+            div class="card" {
+                h2 { "Build strategies at a glance" }
+                table style="margin-top:10px" {
+                    thead { tr { th { "Strategy" } th { "Use it for" } th { "Needs" } } }
+                    tbody {
+                        tr { td class="nowrap" { code { "native" } } td class="small" { "Long-running processes started by systemd" } td class="small" { "systemd" } }
+                        tr { td class="nowrap" { code { "static" } } td class="small" { "Pre-built HTML/JS assets in an output folder" } td class="small" { "Caddy for HTTP" } }
+                        tr { td class="nowrap" { code { "dockerfile" } } td class="small" { "Projects that already ship a Dockerfile" } td class="small" { "Podman or Docker" } }
+                        tr { td class="nowrap" { code { "compose" } } td class="small" { "A supported Compose file with services" } td class="small" { "Podman or Docker" } }
+                        tr { td class="nowrap" { code { "railpack" } } td class="small" { "Automatic detection of common frameworks" } td class="small" { "Railpack 0.x" } }
+                    }
+                }
+            }
+            div class="card" {
+                h2 { "Useful CLI commands" }
+                pre class="snippet" { "lithium status                 # daemon, helper, database\nlithium doctor                 # full environment check\nlithium config validate\nlithium app list\nlithium app show <app-id>\nlithium app restart <app-id>\nlithium backup create" }
+                p class="small muted" { "The CLI uses the token in " code { "/run/lithium/cli.token" } " and must run as root or as the " code { "lithium" } " service user." }
+            }
+        }
+        div class="card section" {
+            h2 { "Troubleshooting" }
+            dl class="kv" style="margin-top:10px" {
+                dt { "Deployment failed" } dd { "Open the deployment log. Most failures come from a missing build command, a wrong start command, or the application not listening on the configured port. Check the health path too." }
+                dt { "Helper unreachable" } dd { "Confirm " code { "lithium-privd.socket" } " and " code { "lithium-privd.service" } " are active and that the daemon user is allowed by the helper. Run " code { "lithium doctor" } "." }
+                dt { "Static app returns no page" } dd { "Static applications are served by Caddy. Enable the Caddy integration and confirm the domain points at this server." }
+                dt { "Cannot reach the dashboard" } dd { "The dashboard binds to 127.0.0.1 by default. Use an SSH tunnel, or place a TLS reverse proxy in front and enable " code { "allow_public_bind" } " and " code { "cookie_secure" } "." }
+            }
+        }
+        div class="notice" style="margin-top:16px" {
+            "More detail: " a href="https://github.com/Mhyar-nsi/lithium/blob/main/docs/guide/tutorial.md" { "full tutorial" } ", " a href="https://github.com/Mhyar-nsi/lithium/blob/main/docs/operations/runbook.md" { "operations runbook" } ", and " a href="https://github.com/Mhyar-nsi/lithium/blob/main/docs/architecture/security.md" { "security model" } "."
+        }
+    }
+}
+
 pub fn servers_page(
     snapshot: &HostSnapshot,
     runtimes: &[RuntimeAvailability],
@@ -44,7 +179,7 @@ pub fn servers_page(
             div class="card" {
                 div class="card-title" { "Platform services" }
                 dl class="kv" style="grid-template-columns: 140px 1fr" {
-                    dt { "Privileged helper" } dd { span class={"badge " (if privd_status.starts_with("ok") { "ok" } else { "warn" })} { (privd_status) } }
+                    dt { "Privileged helper" } dd { span class={"badge wrap " (if privd_status.starts_with("ok") { "ok" } else { "warn" })} { (privd_status) } }
                     dt { "Caddy integration" } dd { span class={"badge " (if caddy_enabled { "ok" } else { "" })} { (if caddy_enabled { "Enabled" } else { "Disabled" }) } }
                     dt { "Database" } dd class="mono small" { (config.database_path().display()) }
                     dt { "Data directory" } dd class="mono small" { (paths.data_dir.display()) }

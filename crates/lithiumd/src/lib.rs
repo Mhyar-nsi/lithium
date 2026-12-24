@@ -141,6 +141,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/deployments/{id}/stream", get(web::deployment_stream))
         .route("/servers", get(web::servers))
         .route("/domains", get(web::domains))
+        .route("/guide", get(web::guide))
         .route("/settings", get(web::settings))
         .route("/settings/password", post(web::password_change))
         .route("/settings/backup", post(web::backup_create))

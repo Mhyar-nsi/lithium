@@ -45,10 +45,14 @@ pub fn run_from_args(args: impl Iterator<Item = String>) -> Result<(), String> {
                 socket = args.next().map(PathBuf::from);
             }
             "--allow-uid" => {
-                allowed_uid = args
+                let value = args
                     .next()
-                    .and_then(|v| v.parse::<u32>().ok())
-                    .or_else(|| Some(u32::MAX));
+                    .ok_or_else(|| "--allow-uid requires a numeric uid".to_string())?;
+                allowed_uid = Some(
+                    value
+                        .parse::<u32>()
+                        .map_err(|_| "--allow-uid requires a numeric uid".to_string())?,
+                );
             }
             "--version" => {
                 println!("lithium-privd {}", env!("CARGO_PKG_VERSION"));
@@ -65,9 +69,6 @@ pub fn run_from_args(args: impl Iterator<Item = String>) -> Result<(), String> {
         }
     }
     let socket = socket.ok_or_else(|| "missing --socket <path>".to_string())?;
-    if allowed_uid == Some(u32::MAX) {
-        return Err("--allow-uid requires a numeric uid".into());
-    }
     if let Some(uid) = allowed_uid {
         if uid == 0 {
             return Err("--allow-uid must not be 0 (root is always allowed)".into());

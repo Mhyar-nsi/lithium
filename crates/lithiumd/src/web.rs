@@ -1463,6 +1463,27 @@ pub async fn domains(State(state): State<AppState>, headers: HeaderMap) -> Respo
     }
 }
 
+pub async fn guide(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let session = match require_web(&state, &headers).await {
+        Ok(session) => session,
+        Err(response) => return response,
+    };
+    let privd_status = match state.ops.ping() {
+        Ok(version) => format!("ok ({version})"),
+        Err(error) => error.to_string(),
+    };
+    page(
+        &session,
+        "Guide",
+        "guide",
+        views::guide_page(
+            &privd_status,
+            state.engine.caddy_enabled(),
+            state.config.public_url.as_deref(),
+        ),
+    )
+}
+
 pub async fn settings(
     State(state): State<AppState>,
     Query(query): Query<HashMap<String, String>>,

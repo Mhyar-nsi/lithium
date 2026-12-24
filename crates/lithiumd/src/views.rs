@@ -62,6 +62,7 @@ pub(crate) fn fmt_time(dt: Option<DateTime<Utc>>) -> String {
 
 pub(crate) fn fmt_bytes(bytes: Option<u64>) -> String {
     match bytes {
+        Some(bytes) if bytes < 1024 * 1024 => format!("{:.0} KiB", bytes as f64 / 1024.0),
         Some(bytes) => {
             let mib = bytes as f64 / 1024.0 / 1024.0;
             if mib >= 1024.0 {
@@ -71,6 +72,14 @@ pub(crate) fn fmt_bytes(bytes: Option<u64>) -> String {
             }
         }
         None => "Unavailable".to_string(),
+    }
+}
+
+fn fmt_mb(mb: u64) -> String {
+    if mb >= 1024 {
+        format!("{:.1} GiB", mb as f64 / 1024.0)
+    } else {
+        format!("{mb} MiB")
     }
 }
 
@@ -118,6 +127,13 @@ fn nav_item(active: &str, key: &str, href: &str, label: &str) -> Html {
     }
 }
 
+/// Layered L mark that matches the Lithium brand artwork (silver on graphite).
+const BRAND_SVG: &str = r##"<svg class="brand-logo" viewBox="0 0 40 40" aria-hidden="true" focusable="false"><defs><linearGradient id="li-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#fbfbfc"/><stop offset="55%" stop-color="#cfd2d8"/><stop offset="100%" stop-color="#84888f"/></linearGradient></defs><path fill="url(#li-grad)" d="M8 5h6v16.5l11-6v6.2L8 29z"/><path fill="url(#li-grad)" opacity=".72" d="M8 29l17-9.3v4.1L8 33z"/><path fill="url(#li-grad)" opacity=".42" d="M8 33l17-9.3v4.1L8 37z"/></svg>"##;
+
+fn brand_mark() -> Html {
+    Html::from_already_escaped(BRAND_SVG.to_string())
+}
+
 fn layout(title: &str, active: &str, user: Option<&User>, csrf: &str, content: Html) -> Html {
     html! {
         (DOCTYPE)
@@ -128,19 +144,20 @@ fn layout(title: &str, active: &str, user: Option<&User>, csrf: &str, content: H
                 meta name="csrf-token" content=(csrf);
                 title { (title) " · Lithium" }
                 link rel="stylesheet" href="/static/css/app.css";
-                link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%236ea8fe'/%3E%3Ctext x='16' y='23' font-family='sans-serif' font-weight='700' font-size='20' text-anchor='middle' fill='%2306101f'%3EL%3C/text%3E%3C/svg%3E";
+                link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230d0e11'/%3E%3Cpath d='M9 7h4v12l10-5.4v4L9 23z' fill='%23e4e6ea'/%3E%3Cpath d='M9 23l14-7.6v2.6L9 25.6z' fill='%23b9bdc4'/%3E%3C/svg%3E";
                 script src="/static/js/app.js" defer {}
             }
             body {
                 @if let Some(user) = user {
                     div class="layout" {
                         nav class="sidebar" {
-                            a class="brand" href="/" { span class="brand-mark" { "L" } span { "Lithium" } }
+                            a class="brand" href="/" { (brand_mark()) span { "Lithium" } }
                             (nav_item(active, "overview", "/", "Overview"))
                             (nav_item(active, "applications", "/apps", "Applications"))
                             (nav_item(active, "deployments", "/deployments", "Deployments"))
                             (nav_item(active, "servers", "/servers", "Servers"))
                             (nav_item(active, "domains", "/domains", "Domains"))
+                            (nav_item(active, "guide", "/guide", "Guide"))
                             (nav_item(active, "settings", "/settings", "Settings"))
                             div class="sidebar-footer" {
                                 div { "Signed in as " strong { (user.username) } }
@@ -168,7 +185,7 @@ pub fn render_page(title: &str, active: &str, user: &User, csrf: &str, content: 
 
 pub fn setup_page(error: Option<&str>) -> Html {
     let content = html! {
-        div class="brand" { span class="brand-mark" { "L" } span { "Lithium" } }
+        div class="brand" { (brand_mark()) span { "Lithium" } }
         p class="lead" { "Create the administrator account for this server." }
         @if let Some(error) = error {
             div class="notice danger" role="alert" { (error) }
@@ -198,7 +215,7 @@ pub fn setup_page(error: Option<&str>) -> Html {
 
 pub fn login_page(error: Option<&str>) -> Html {
     let content = html! {
-        div class="brand" { span class="brand-mark" { "L" } span { "Lithium" } }
+        div class="brand" { (brand_mark()) span { "Lithium" } }
         p class="lead" { "Sign in to the management dashboard." }
         @if let Some(error) = error {
             div class="notice danger" role="alert" { (error) }
@@ -318,7 +335,7 @@ pub fn overview_page(
         div class="grid cols-4" style="margin-top:12px" {
             div class="card" {
                 div class="card-title" { "Data filesystem free" }
-                div class="stat" { (data_dir_free_mb.map(|m| format!("{m} MiB")).unwrap_or_else(|| "Unavailable".into())) }
+                div class="stat" { (data_dir_free_mb.map(fmt_mb).unwrap_or_else(|| "Unavailable".into())) }
                 div class="stat-note" { "Checked on demand" }
             }
             div class="card" {
@@ -334,7 +351,7 @@ pub fn overview_page(
             div class="card" {
                 div class="card-title" { "Platform services" }
                 div class="stat-note" style="margin-top:4px" {
-                    span class={"badge " (if privd_status.starts_with("ok") { "ok" } else { "warn" })} { "Privileged helper: " (privd_status) }
+                    span class={"badge wrap " (if privd_status.starts_with("ok") { "ok" } else { "warn" })} { "Privileged helper: " (privd_status) }
                 }
                 div class="stat-note" style="margin-top:6px" {
                     span class={"badge " (if caddy_enabled { "ok" } else { "" })} { "Caddy: " (if caddy_enabled { "enabled" } else { "disabled" }) }
@@ -1294,4 +1311,4 @@ pub fn deployment_page(row: &DeploymentRow, log_text: &str, csrf: &str) -> Html 
     }
 }
 
-pub use crate::views_pages::{domains_page, servers_page, settings_page};
+pub use crate::views_pages::{domains_page, guide_page, servers_page, settings_page};

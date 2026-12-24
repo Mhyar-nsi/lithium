@@ -12,9 +12,18 @@ All notable changes to Lithium are documented in this file. The format follows
   termination is requested.
 - Build the privileged helper server as part of the library crate so Unix builds
   resolve protocol and validation items correctly.
+- Reject a missing or non-numeric `--allow-uid` value in `lithium-privd` with a
+  clear error instead of falling back to a sentinel value.
 
 ### Added
 
+- Built-in dashboard **Guide** page (`/guide`) and written tutorial
+  (`docs/guide/tutorial.md`) for first-time operators.
+- Graphite and silver dashboard theme built from the Lithium brand artwork,
+  with light/dark modes, overflow-safe layout for long values and improved
+  responsive behaviour.
+- Release workflow that builds x86_64 and ARM64 Linux tarballs with checksums
+  when a `v*` tag is pushed.
 - Initial workspace with `lithium-core`, `lithium-db`, `lithium-runtime`,
   `lithium-build`, `lithium-privd`, `lithiumd` and `lithium-cli`.
 - Native systemd runtime with hardened per-application units, dedicated
