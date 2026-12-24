@@ -1,0 +1,36 @@
+# Changelog
+
+All notable changes to Lithium are documented in this file. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+
+- Initial workspace with `lithium-core`, `lithium-db`, `lithium-runtime`,
+  `lithium-build`, `lithium-privd`, `lithiumd` and `lithium-cli`.
+- Native systemd runtime with hardened per-application units, dedicated
+  `lithium-<app>` users, persistent directories and optional cgroup v2 limits.
+- Optional Podman/Docker runtimes for Railpack (0.x), Dockerfile and Compose
+  deployments.
+- Deployment engine with bounded build queue, state machine validation, bounded
+  logs, health checks, automatic rollback and manual rollback.
+- Embedded web dashboard (server-rendered HTML, embedded CSS/vanilla JS):
+  overview, applications, deployment list/detail with live SSE logs, servers,
+  domains, settings, password change and database backup.
+- JSON API (`/api/v1`) with loopback CLI bearer token and session/CSRF
+  authentication.
+- Repository webhook receiver for GitHub/Gitea/GitLab push events with
+  signature verification, branch filtering and replay protection.
+- SQLite persistence with WAL, embedded migrations, serialized writes,
+  `PRAGMA integrity_check`, `VACUUM INTO` backups and offline restore.
+- `lithium` CLI: status, doctor, install/uninstall, config validation, app
+  management, env/domain management, deployments, backups.
+- Optional Caddy integration: one managed Caddyfile, validation with
+  `caddy validate`, reload through the loopback admin API, static file serving,
+  domain rollback on failed reload.
+- Documentation set (architecture, privileged helper, security, deployment
+  strategies, installation, development, operations, API, ADRs), systemd units,
+  tmpfiles configuration, Makefile, GitHub Actions CI and an idle-memory
+  measurement script.
