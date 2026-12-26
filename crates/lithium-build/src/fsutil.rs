@@ -129,10 +129,17 @@ pub fn freeze_tree(root: &Path) -> Vec<String> {
                 }
                 if meta.file_type().is_dir() {
                     stack.push(path);
-                } else if let Err(e) =
-                    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444))
-                {
-                    warnings.push(format!("cannot restrict {}: {e}", path.display()));
+                } else {
+                    // Keep executable bits: application binaries live in the
+                    // release directory and must stay executable for the
+                    // application user.
+                    let mode = meta.permissions().mode();
+                    let frozen = if mode & 0o111 != 0 { 0o555 } else { 0o444 };
+                    if let Err(e) =
+                        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(frozen))
+                    {
+                        warnings.push(format!("cannot restrict {}: {e}", path.display()));
+                    }
                 }
             }
         }
@@ -283,6 +290,28 @@ mod tests {
         assert_eq!(std::fs::read_to_string(current.join("v")).unwrap(), "1");
         switch_current(&current, &r2).unwrap();
         assert_eq!(std::fs::read_to_string(current.join("v")).unwrap(), "2");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn freeze_tree_preserves_executable_bit_and_removes_write_bits() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("lithium-fs-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let binary = root.join("app");
+        let data = root.join("file.txt");
+        std::fs::write(&binary, "bin").unwrap();
+        std::fs::write(&data, "data").unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let warnings = freeze_tree(&root);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let bin_mode = std::fs::metadata(&binary).unwrap().permissions().mode() & 0o777;
+        let data_mode = std::fs::metadata(&data).unwrap().permissions().mode() & 0o777;
+        assert_eq!(bin_mode, 0o555);
+        assert_eq!(data_mode, 0o444);
+        thaw_tree(&root);
         let _ = std::fs::remove_dir_all(&root);
     }
 

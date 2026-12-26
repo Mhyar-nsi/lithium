@@ -22,6 +22,7 @@ const SYSTEMCTL_CANDIDATES: &[&str] = &["/usr/bin/systemctl", "/bin/systemctl"];
 const USERADD_CANDIDATES: &[&str] = &["/usr/sbin/useradd", "/sbin/useradd", "/usr/bin/useradd"];
 const USERDEL_CANDIDATES: &[&str] = &["/usr/sbin/userdel", "/sbin/userdel", "/usr/bin/userdel"];
 const CHOWN_CANDIDATES: &[&str] = &["/usr/bin/chown", "/bin/chown"];
+const CHMOD_CANDIDATES: &[&str] = &["/usr/bin/chmod", "/bin/chmod"];
 
 const SYSTEMD_UNIT_DIR: &str = "/etc/systemd/system";
 const DATA_ROOT: &str = "/var/lib/lithium";
@@ -317,14 +318,21 @@ fn prepare_app(app_id: &str) -> PrivResult<()> {
     ensure_safe_dir_chain(&Path::new(ETC_ROOT).join("apps"))?;
     let config_dir = app_dir.join("config");
     let data_dir = app_dir.join("data");
+    // The control-plane daemon runs as lithium and writes the environment
+    // files in config/ during every deployment, so keep config/ owned by the
+    // control-plane user. Application data/ is owned by the control-plane user
+    // and writable by the application group; the application unit also gets
+    // the lithium group as a supplementary group so it can traverse
+    // /var/lib/lithium and its app directory.
     run_fixed(
         CHOWN_CANDIDATES,
-        &["-R", &format!("root:{user}"), path_str(&config_dir)?],
+        &["-R", "lithium:lithium", path_str(&config_dir)?],
     )?;
     run_fixed(
         CHOWN_CANDIDATES,
-        &["-R", &format!("root:{user}"), path_str(&data_dir)?],
+        &["-R", &format!("lithium:{user}"), path_str(&data_dir)?],
     )?;
+    run_fixed(CHMOD_CANDIDATES, &["-R", "g+rwX", path_str(&data_dir)?])?;
     Ok(())
 }
 

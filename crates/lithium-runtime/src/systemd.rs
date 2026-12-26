@@ -51,6 +51,9 @@ pub fn render_unit(spec: &UnitSpec<'_>) -> String {
     out.push_str("Type=simple\n");
     out.push_str(&format!("User={user}\n"));
     out.push_str(&format!("Group={user}\n"));
+    // The lithium group owns /var/lib/lithium with mode 0750, so the app user
+    // needs it to traverse the data and release directories.
+    out.push_str("SupplementaryGroups=lithium\n");
     out.push_str(&format!(
         "WorkingDirectory={}\n",
         unit_path(spec.release_dir)
@@ -449,6 +452,7 @@ mod tests {
         let unit = render_unit(&spec(&resources, &writable));
         assert!(unit.contains("Description=lithium-app-demo.service"));
         assert!(unit.contains("User=lithium-demo"));
+        assert!(unit.contains("SupplementaryGroups=lithium"));
         assert!(unit.contains("WorkingDirectory=/var/lib/lithium/apps/demo/releases/abc"));
         assert!(unit.contains("ExecStart=/bin/sh -c \"node server.js\""));
         assert!(unit.contains("MemoryHigh=256M"));
