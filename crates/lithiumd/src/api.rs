@@ -640,8 +640,11 @@ async fn create_backup(
     let st = state.clone();
     let path = blocking(move || -> Result<String> {
         std::fs::create_dir_all(st.paths.backups_dir())?;
-        let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S");
-        let destination = st.paths.backups_dir().join(format!("lithium-{stamp}.db"));
+        let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S%.3f");
+        let destination = st
+            .paths
+            .backups_dir()
+            .join(format!("lithium-{stamp}.{}", st.db.backup_extension()));
         st.db.backup_to(&destination)?;
         Ok(destination.display().to_string())
     })

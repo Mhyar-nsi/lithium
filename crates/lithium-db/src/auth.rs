@@ -3,7 +3,7 @@ use lithium_core::model::User;
 use lithium_core::{LithiumError, Result};
 use rusqlite::{params, OptionalExtension, Row};
 
-use crate::{dt_to_text, parse_dt, Database};
+use crate::{dt_to_text, parse_dt, SqliteDb};
 
 /// Stored user including the password hash. Never exposed through the API.
 #[derive(Debug, Clone)]
@@ -32,7 +32,7 @@ fn row_to_user(row: &Row<'_>) -> rusqlite::Result<User> {
     })
 }
 
-impl Database {
+impl SqliteDb {
     /// True when an administrator account exists.
     pub fn has_any_user(&self) -> Result<bool> {
         self.with_read(|conn| {
@@ -213,6 +213,7 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Database;
 
     #[test]
     fn initial_admin_is_created_once() {

@@ -1495,15 +1495,16 @@ pub async fn settings(
     };
     let result = (|| -> Result<(Vec<lithium_db::AuditEntry>, Option<u64>, Vec<String>)> {
         let audit = state.db.list_audit(50)?;
-        let db_size = std::fs::metadata(state.config.database_path())
-            .ok()
-            .map(|m| m.len());
+        let db_size = match state.db.path() {
+            Some(path) => std::fs::metadata(path).ok().map(|m| m.len()),
+            None => None,
+        };
         let mut backups: Vec<String> = std::fs::read_dir(state.paths.backups_dir())
             .map(|entries| {
                 entries
                     .flatten()
                     .filter_map(|e| e.file_name().into_string().ok())
-                    .filter(|name| name.ends_with(".db"))
+                    .filter(|name| name.ends_with(".db") || name.ends_with(".snapshot.json"))
                     .collect()
             })
             .unwrap_or_default();
@@ -1594,8 +1595,11 @@ pub async fn backup_create(
     let st = state.clone();
     let result = tokio::task::spawn_blocking(move || -> Result<String> {
         std::fs::create_dir_all(st.paths.backups_dir())?;
-        let stamp = Utc::now().format("%Y%m%d-%H%M%S");
-        let destination = st.paths.backups_dir().join(format!("lithium-{stamp}.db"));
+        let stamp = Utc::now().format("%Y%m%d-%H%M%S%.3f");
+        let destination = st
+            .paths
+            .backups_dir()
+            .join(format!("lithium-{stamp}.{}", st.db.backup_extension()));
         st.db.backup_to(&destination)?;
         Ok(destination.display().to_string())
     })

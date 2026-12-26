@@ -1,9 +1,11 @@
 //! Host operations: install, uninstall and doctor.
 
+#[cfg(unix)]
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-use lithium_core::config::DaemonConfig;
+use lithium_core::config::{DaemonConfig, DatabaseBackend};
 use lithium_core::{LithiumError, Result};
 use lithium_privd::PrivilegedOps;
 
@@ -23,6 +25,8 @@ const SYSTEM_CONFIG_PATH: &str = "/etc/lithium/config.toml";
 const UNIT_DIR: &str = "/etc/systemd/system";
 #[cfg(unix)]
 const BIN_DIR: &str = "/usr/local/bin";
+#[cfg(unix)]
+const DEFAULT_DATABASE_URL_FILE: &str = "/etc/lithium/secrets/database-url";
 
 fn resolve_config_path(explicit: Option<&PathBuf>) -> Option<PathBuf> {
     if let Some(path) = explicit {
@@ -39,6 +43,15 @@ fn resolve_config_path(explicit: Option<&PathBuf>) -> Option<PathBuf> {
 fn load_config(explicit: Option<&PathBuf>) -> Result<DaemonConfig> {
     let path = resolve_config_path(explicit);
     DaemonConfig::load(path.as_deref())
+}
+
+/// Options for `lithium install`.
+#[derive(Debug, Clone, Default)]
+pub struct InstallOptions {
+    pub no_start: bool,
+    pub database: Option<DatabaseBackend>,
+    pub db_path: Option<PathBuf>,
+    pub database_url_file: Option<PathBuf>,
 }
 
 // ---------------------------------------------------------------------------
@@ -58,6 +71,57 @@ fn run_capture(program: &str, args: &[&str]) -> Option<String> {
     } else {
         None
     }
+}
+
+fn tool_version(program: &str, arg: &str) -> Option<String> {
+    let output = Command::new(program).arg(arg).output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let text = if stdout.trim().is_empty() {
+        stderr
+    } else {
+        stdout
+    };
+    let first = text.lines().next().unwrap_or("").trim().to_string();
+    if first.is_empty() {
+        Some("available".into())
+    } else {
+        Some(first)
+    }
+}
+
+#[cfg(unix)]
+fn free_disk_mb(path: &Path) -> Option<u64> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let probe = if path.exists() {
+        path
+    } else {
+        path.parent().unwrap_or(Path::new("/"))
+    };
+    let c = CString::new(probe.as_os_str().as_bytes()).ok()?;
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(c.as_ptr(), &mut stat) } != 0 {
+        return None;
+    }
+    let bytes = stat.f_bavail as u128 * stat.f_frsize as u128;
+    Some((bytes / (1024 * 1024)) as u64)
+}
+
+#[cfg(not(unix))]
+fn free_disk_mb(_path: &Path) -> Option<u64> {
+    None
+}
+
+#[cfg(unix)]
+fn file_mode(path: &Path) -> Option<u32> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path)
+        .ok()
+        .map(|m| m.permissions().mode() & 0o777)
 }
 
 fn health_over_tcp(config: &DaemonConfig) -> std::result::Result<String, String> {
@@ -118,7 +182,11 @@ pub fn doctor(config_arg: Option<&PathBuf>) -> Result<ExitCode> {
             checks.push(Check {
                 status: "ok",
                 name: "configuration",
-                detail: format!("bind {}", config.bind),
+                detail: format!(
+                    "bind {}; database {}",
+                    config.bind,
+                    config.database_summary()
+                ),
             });
             Some(config)
         }
@@ -184,6 +252,62 @@ pub fn doctor(config_arg: Option<&PathBuf>) -> Result<ExitCode> {
                 },
             });
         }
+
+        // Database connectivity and schema state. Credentials are never printed.
+        match lithium_db::probe_config_database(config) {
+            Ok((backend, version)) => {
+                let latest = lithium_db::latest_version();
+                if version == latest {
+                    checks.push(Check {
+                        status: "ok",
+                        name: "database",
+                        detail: format!(
+                            "{} reachable, schema version {version}",
+                            config.database_summary()
+                        ),
+                    });
+                } else {
+                    checks.push(Check {
+                        status: "warn",
+                        name: "database",
+                        detail: format!(
+                            "{backend} schema version {version}, expected {latest}; \
+                             start lithiumd or run 'lithium db migrate' to apply migrations"
+                        ),
+                    });
+                }
+            }
+            Err(error) => checks.push(Check {
+                status: "fail",
+                name: "database",
+                detail: format!("{}: {error}", config.database_summary()),
+            }),
+        }
+        #[cfg(unix)]
+        if config.database.backend == lithium_core::config::DatabaseBackend::Postgres {
+            if let Some(file) = &config.database.postgres_url_file {
+                if let Some(mode) = file_mode(file) {
+                    if mode & 0o007 != 0 {
+                        checks.push(Check {
+                            status: "warn",
+                            name: "database url file",
+                            detail: format!(
+                                "{} is mode {:04o}; restrict it to 0640 root:lithium",
+                                file.display(),
+                                mode
+                            ),
+                        });
+                    } else {
+                        checks.push(Check {
+                            status: "ok",
+                            name: "database url file",
+                            detail: format!("{} (mode {:04o})", file.display(), mode),
+                        });
+                    }
+                }
+            }
+        }
+
         let helper = lithium_privd::UnixClient::new(config.privd_socket()).ping();
         match helper {
             Ok(version) => checks.push(Check {
@@ -228,6 +352,23 @@ pub fn doctor(config_arg: Option<&PathBuf>) -> Result<ExitCode> {
                 },
             });
         }
+        // Application runtimes for native Node.js and Python deployments.
+        for (name, program) in [("node", "node"), ("npm", "npm"), ("python", "python3")] {
+            match tool_version(program, "--version") {
+                Some(version) => checks.push(Check {
+                    status: "ok",
+                    name,
+                    detail: version,
+                }),
+                None => checks.push(Check {
+                    status: "warn",
+                    name,
+                    detail: format!(
+                        "{program} was not found in PATH; native {name} applications cannot be built or started"
+                    ),
+                }),
+            }
+        }
         if config.caddy.enabled {
             let found = Command::new(&config.caddy.caddy_path)
                 .arg("version")
@@ -245,6 +386,26 @@ pub fn doctor(config_arg: Option<&PathBuf>) -> Result<ExitCode> {
                         config.caddy.caddy_path
                     )
                 },
+            });
+        }
+        let disk_dir = if paths.data_dir.exists() {
+            paths.data_dir.clone()
+        } else {
+            paths
+                .data_dir
+                .parent()
+                .unwrap_or(Path::new("/"))
+                .to_path_buf()
+        };
+        if let Some(free_mb) = free_disk_mb(&disk_dir) {
+            let minimum = config.build_min_free_disk_mb;
+            checks.push(Check {
+                status: if free_mb >= minimum { "ok" } else { "warn" },
+                name: "disk space",
+                detail: format!(
+                    "{free_mb} MiB free on {} (builds require at least {minimum} MiB)",
+                    disk_dir.display()
+                ),
             });
         }
     }
@@ -376,6 +537,7 @@ fn install_user_and_dirs() -> Result<()> {
 
 #[cfg(unix)]
 fn install_binaries() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
     let current = std::env::current_exe()
         .map_err(|e| LithiumError::Config(format!("cannot resolve the current executable: {e}")))?;
     let Some(dir) = current.parent() else {
@@ -392,34 +554,435 @@ fn install_binaries() -> Result<()> {
             )));
         }
         let destination = Path::new(BIN_DIR).join(name);
-        std::fs::copy(&source, &destination).map_err(|e| LithiumError::Io {
+        if let (Ok(a), Ok(b)) = (source.canonicalize(), destination.canonicalize()) {
+            if a == b {
+                continue;
+            }
+        }
+        // Replace atomically so running binaries are never partially overwritten.
+        let temp = Path::new(BIN_DIR).join(format!(".{name}.new-{}", std::process::id()));
+        std::fs::copy(&source, &temp).map_err(|e| LithiumError::Io {
+            path: temp.clone(),
+            source: e,
+        })?;
+        std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o755))?;
+        std::fs::rename(&temp, &destination).map_err(|e| LithiumError::Io {
             path: destination,
             source: e,
         })?;
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(
-            Path::new(BIN_DIR).join(name),
-            std::fs::Permissions::from_mode(0o755),
-        )?;
+    }
+    Ok(())
+}
+
+/// Read one line from the terminal. Empty input returns the default when given.
+#[cfg(unix)]
+fn prompt(label: &str, default: Option<&str>) -> Result<String> {
+    loop {
+        match default {
+            Some(value) => print!("{label} [{value}]: "),
+            None => print!("{label}: "),
+        }
+        let _ = std::io::stdout().flush();
+        let mut line = String::new();
+        let read = std::io::stdin().read_line(&mut line)?;
+        if read == 0 {
+            return Err(LithiumError::Config(
+                "installation aborted: input ended before the database step was complete".into(),
+            ));
+        }
+        let text = line.trim();
+        if text.is_empty() {
+            if let Some(value) = default {
+                return Ok(value.to_string());
+            }
+            println!("A value is required.");
+            continue;
+        }
+        return Ok(text.to_string());
+    }
+}
+
+#[cfg(unix)]
+struct EchoGuard {
+    original: libc::termios,
+}
+
+#[cfg(unix)]
+impl Drop for EchoGuard {
+    fn drop(&mut self) {
+        unsafe {
+            libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &self.original);
+        }
+    }
+}
+
+/// Read a secret from the terminal without echoing it.
+#[cfg(unix)]
+fn prompt_password(label: &str) -> Result<String> {
+    use std::os::unix::io::AsRawFd;
+    print!("{label}: ");
+    let _ = std::io::stdout().flush();
+    let _guard = {
+        let fd = std::io::stdin().as_raw_fd();
+        let mut term: libc::termios = unsafe { std::mem::zeroed() };
+        if unsafe { libc::tcgetattr(fd, &mut term) } == 0 {
+            let original = term;
+            term.c_lflag &= !libc::ECHO;
+            unsafe {
+                libc::tcsetattr(fd, libc::TCSANOW, &term);
+            }
+            Some(EchoGuard { original })
+        } else {
+            None
+        }
+    };
+    let mut line = String::new();
+    let read = std::io::stdin().read_line(&mut line);
+    drop(_guard);
+    println!();
+    let read = read?;
+    if read == 0 {
+        return Err(LithiumError::Config("installation aborted".into()));
+    }
+    let value = line.trim_end_matches(['\r', '\n']).to_string();
+    if value.is_empty() {
+        return Err(LithiumError::Invalid(
+            "the database password must not be empty".into(),
+        ));
+    }
+    if value.chars().any(|c| c.is_control()) {
+        return Err(LithiumError::Invalid(
+            "the database password must not contain control characters".into(),
+        ));
+    }
+    Ok(value)
+}
+
+/// Percent-encode a URL userinfo component.
+#[cfg(unix)]
+fn encode_userinfo(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() * 3);
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+#[cfg(unix)]
+fn validate_host(host: &str) -> Result<()> {
+    if host.is_empty()
+        || host.len() > 253
+        || !host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']'))
+    {
+        return Err(LithiumError::Invalid(format!(
+            "invalid PostgreSQL host '{host}'"
+        )));
+    }
+    if host.contains('/') || host.contains('@') || host.contains('?') || host.contains('#') {
+        return Err(LithiumError::Invalid("invalid PostgreSQL host".into()));
     }
     Ok(())
 }
 
 #[cfg(unix)]
-pub fn install(config_arg: Option<&PathBuf>, no_start: bool) -> Result<ExitCode> {
+fn validate_identifier(label: &str, value: &str) -> Result<()> {
+    if value.is_empty()
+        || value.len() > 63
+        || !value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+    {
+        return Err(LithiumError::Invalid(format!(
+            "{label} '{value}' contains unsupported characters"
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+struct DbSelection {
+    kind: &'static str,
+    /// SQLite path or PostgreSQL URL file.
+    path: PathBuf,
+}
+
+#[cfg(unix)]
+fn config_template() -> &'static str {
+    let template = CONFIG_DEFAULT;
+    match template.split_once("\n[database]") {
+        Some((head, _)) => head,
+        None => template,
+    }
+}
+
+#[cfg(unix)]
+fn render_config(selection: &DbSelection) -> String {
+    let head = config_template().trim_end();
+    let mut out = head.to_string();
+    if selection.kind == "sqlite" && selection.path != Path::new("/var/lib/lithium/lithium.db") {
+        let line = format!(
+            "db_path = \"{}\"\n",
+            selection.path.display().to_string().replace('\\', "/")
+        );
+        out = out.replacen(
+            "run_dir = \"/run/lithium\"\n",
+            &format!("run_dir = \"/run/lithium\"\n{line}"),
+            1,
+        );
+    }
+    out.push_str("\n[database]\n# Managed by `lithium install`. Use `lithium db migrate` to switch backends.\n");
+    match selection.kind {
+        "postgres" => {
+            out.push_str("backend = \"postgres\"\n");
+            out.push_str(&format!(
+                "postgres_url_file = \"{}\"\n",
+                selection.path.display().to_string().replace('\\', "/")
+            ));
+        }
+        _ => {
+            out.push_str("backend = \"sqlite\"\n");
+            out.push_str("# postgres_url_file = \"/etc/lithium/secrets/database-url\"\n");
+        }
+    }
+    out.push_str(
+        "postgres_max_connections = 4\npostgres_connect_timeout_secs = 10\npostgres_connect_retries = 5\n",
+    );
+    out.push_str(
+        "\n[caddy]\nenabled = false\nconfig_path = \"/etc/lithium/caddy/Caddyfile\"\nadmin_url = \"http://127.0.0.1:2019\"\ncaddy_path = \"caddy\"\n# acme_email = \"admin@example.com\"\n",
+    );
+    out
+}
+
+#[cfg(unix)]
+fn verify_postgres_url(url: &str) -> Result<()> {
+    let settings = lithium_db::PostgresSettings::new(url, 4, std::time::Duration::from_secs(10), 3);
+    let db = lithium_db::Database::open_postgres(settings).map_err(|error| {
+        LithiumError::Config(format!(
+            "PostgreSQL validation failed: {error}. Check the host, port, database name, \
+             credentials, SSL settings and that the user may create tables."
+        ))
+    })?;
+    db.integrity_check()?;
+    Ok(())
+}
+
+#[cfg(unix)]
+fn choose_database(options: &InstallOptions) -> Result<DbSelection> {
+    use std::io::IsTerminal;
+    let interactive = std::io::stdin().is_terminal();
+    let choice = match options.database {
+        Some(choice) => choice,
+        None if interactive => {
+            println!();
+            println!("Select your internal database:");
+            println!();
+            println!("[1] SQLite");
+            println!("    Lightweight, embedded, no external database service.");
+            println!("    Recommended for small single-server installations.");
+            println!();
+            println!("[2] PostgreSQL");
+            println!("    External database, connection pooling, better support");
+            println!("    for higher concurrency and larger deployments.");
+            println!();
+            let answer = prompt("Choose database", Some("1"))?;
+            match answer.trim().to_ascii_lowercase().as_str() {
+                "1" | "sqlite" => DatabaseBackend::Sqlite,
+                "2" | "postgres" | "postgresql" => DatabaseBackend::Postgres,
+                other => {
+                    return Err(LithiumError::Invalid(format!(
+                        "unknown database choice '{other}'; use 1 (SQLite) or 2 (PostgreSQL)"
+                    )))
+                }
+            }
+        }
+        None => {
+            return Err(LithiumError::Config(
+                "no interactive terminal detected; pass --database sqlite or \
+                 --database postgres --database-url-file <path>"
+                    .into(),
+            ))
+        }
+    };
+
+    match choice {
+        DatabaseBackend::Sqlite => {
+            let path = match &options.db_path {
+                Some(path) => path.clone(),
+                None if interactive && options.database.is_none() => {
+                    let answer =
+                        prompt("SQLite database path", Some("/var/lib/lithium/lithium.db"))?;
+                    PathBuf::from(answer)
+                }
+                None => PathBuf::from("/var/lib/lithium/lithium.db"),
+            };
+            if !path.is_absolute() {
+                return Err(LithiumError::Invalid(
+                    "the SQLite database path must be absolute".into(),
+                ));
+            }
+            // Initialize the schema. An existing database is opened, never reset.
+            let db = lithium_db::Database::open(&path)?;
+            db.integrity_check()?;
+            let version = db.schema_version()?;
+            println!(
+                "SQLite database ready at {} (schema version {version})",
+                path.display()
+            );
+            Ok(DbSelection {
+                kind: "sqlite",
+                path,
+            })
+        }
+        DatabaseBackend::Postgres => {
+            let url_file = match &options.database_url_file {
+                Some(path) => path.clone(),
+                None if interactive => {
+                    println!();
+                    println!("PostgreSQL connection");
+                    let host = prompt("Host", Some("127.0.0.1"))?;
+                    validate_host(&host)?;
+                    let port_text = prompt("Port", Some("5432"))?;
+                    let port: u16 = port_text
+                        .parse()
+                        .map_err(|_| LithiumError::Invalid("port must be 1-65535".into()))?;
+                    if port == 0 {
+                        return Err(LithiumError::Invalid("port must be 1-65535".into()));
+                    }
+                    let name = prompt("Database name", Some("lithium"))?;
+                    validate_identifier("database name", &name)?;
+                    let user = prompt("Username", Some("lithium"))?;
+                    if user.is_empty() || user.chars().any(|c| c.is_control() || c == '/') {
+                        return Err(LithiumError::Invalid("invalid database username".into()));
+                    }
+                    let password = prompt_password("Password (input hidden)")?;
+                    println!();
+                    println!("SSL mode:");
+                    println!("  [1] require      encrypted, no certificate verification");
+                    println!("  [2] verify-full  encrypted and verified (recommended for remote servers)");
+                    println!("  [3] prefer       encrypted when available (recommended for local servers)");
+                    println!("  [4] disable      no TLS (local trusted socket/host only)");
+                    let ssl_answer = prompt("SSL mode", Some("3"))?;
+                    let sslmode = match ssl_answer.trim() {
+                        "1" | "require" => "require",
+                        "2" | "verify-full" => "verify-full",
+                        "3" | "prefer" => "prefer",
+                        "4" | "disable" => "disable",
+                        other => {
+                            return Err(LithiumError::Invalid(format!(
+                                "unknown SSL mode '{other}'"
+                            )))
+                        }
+                    };
+                    let host_part = if host.contains(':') && !host.starts_with('[') {
+                        format!("[{host}]")
+                    } else {
+                        host.clone()
+                    };
+                    let url = format!(
+                        "postgres://{}:{}@{}:{}/{}?sslmode={}",
+                        encode_userinfo(&user),
+                        encode_userinfo(&password),
+                        host_part,
+                        port,
+                        name,
+                        sslmode
+                    );
+                    let target = PathBuf::from(DEFAULT_DATABASE_URL_FILE);
+                    write_file(&target, &format!("{url}\n"), 0o640)?;
+                    let _ = run_checked("chown", &["root:lithium", &target.display().to_string()]);
+                    target
+                }
+                None => {
+                    return Err(LithiumError::Config(
+                        "--database postgres requires --database-url-file <path> when no \
+                         interactive terminal is available"
+                            .into(),
+                    ))
+                }
+            };
+            if !url_file.is_file() {
+                return Err(LithiumError::NotFound(format!(
+                    "database URL file {} does not exist",
+                    url_file.display()
+                )));
+            }
+            #[cfg(unix)]
+            if let Some(mode) = file_mode(&url_file) {
+                if mode & 0o007 != 0 {
+                    eprintln!(
+                        "warning: {} is mode {:04o}; use 0640 with owner root:lithium",
+                        url_file.display(),
+                        mode
+                    );
+                }
+            }
+            let url = lithium_db::read_database_url_file(&url_file)?;
+            if let Err(error) = verify_postgres_url(&url) {
+                if options.database_url_file.is_none() {
+                    let _ = std::fs::remove_file(&url_file);
+                }
+                return Err(error);
+            }
+            println!(
+                "PostgreSQL connection verified and schema initialized ({})",
+                lithium_db::redact_url(&url)
+            );
+            Ok(DbSelection {
+                kind: "postgres",
+                path: url_file,
+            })
+        }
+    }
+}
+
+#[cfg(unix)]
+pub fn install(config_arg: Option<&PathBuf>, options: InstallOptions) -> Result<ExitCode> {
     require_root()?;
     let target_config = config_arg
         .cloned()
         .unwrap_or_else(|| PathBuf::from(SYSTEM_CONFIG_PATH));
+    println!("Lithium Installation Wizard");
     install_user_and_dirs()?;
     install_binaries()?;
-    if !target_config.exists() {
-        write_file(&target_config, CONFIG_DEFAULT, 0o640)?;
+
+    if target_config.exists() {
+        // Idempotent re-install: keep existing configuration and data.
+        let existing = DaemonConfig::load(Some(&target_config))?;
+        if let Some(choice) = options.database {
+            if choice != existing.database.backend {
+                return Err(LithiumError::Conflict(format!(
+                    "{} already uses the {} backend; use 'lithium db migrate --switch' to change it",
+                    target_config.display(),
+                    existing.database.backend.as_str()
+                )));
+            }
+        }
+        println!(
+            "kept existing configuration at {} (backend: {})",
+            target_config.display(),
+            existing.database.backend.as_str()
+        );
+        let (backend, version) = lithium_db::probe_config_database(&existing)?;
+        println!("database {backend} is reachable (schema version {version})");
+    } else {
+        let selection = choose_database(&options)?;
+        let config_text = render_config(&selection);
+        write_file(&target_config, &config_text, 0o640)?;
         let _ = run_checked(
             "chown",
             &["root:lithium", &target_config.display().to_string()],
         );
-        println!("wrote default configuration to {}", target_config.display());
+        println!(
+            "wrote {} (backend: {})",
+            target_config.display(),
+            selection.kind
+        );
     }
     write_file(
         &Path::new(UNIT_DIR).join("lithiumd.service"),
@@ -446,7 +1009,7 @@ pub fn install(config_arg: Option<&PathBuf>, no_start: bool) -> Result<ExitCode>
         &["--create", "/usr/lib/tmpfiles.d/lithium.conf"],
     );
     run_checked("systemctl", &["daemon-reload"])?;
-    if no_start {
+    if options.no_start {
         run_best_effort(
             "systemctl",
             &["enable", "lithium-privd.socket", "lithiumd.service"],
@@ -465,7 +1028,13 @@ pub fn install(config_arg: Option<&PathBuf>, no_start: bool) -> Result<ExitCode>
 }
 
 #[cfg(not(unix))]
-pub fn install(_config_arg: Option<&PathBuf>, _no_start: bool) -> Result<ExitCode> {
+pub fn install(_config_arg: Option<&PathBuf>, options: InstallOptions) -> Result<ExitCode> {
+    let _ = (
+        options.no_start,
+        options.database,
+        options.db_path,
+        options.database_url_file,
+    );
     Err(LithiumError::Config(
         "lithium install supports Linux with systemd only".into(),
     ))
@@ -499,6 +1068,12 @@ pub fn uninstall(config_arg: Option<&PathBuf>, purge: bool, yes: bool) -> Result
     for name in ["lithium", "lithiumd", "lithium-privd"] {
         remove_if_exists(&Path::new(BIN_DIR).join(name));
     }
+    if config.database.backend == lithium_core::config::DatabaseBackend::Postgres {
+        println!(
+            "the external PostgreSQL database configured in {} was not touched",
+            config.database_summary()
+        );
+    }
     if !purge {
         println!("services and binaries removed");
         println!("kept configuration, database, logs and application data:");
@@ -513,7 +1088,6 @@ pub fn uninstall(config_arg: Option<&PathBuf>, purge: bool, yes: bool) -> Result
             config.data_dir.display(),
             config.etc_dir.display()
         );
-        use std::io::Write;
         let _ = std::io::stdout().flush();
         let mut answer = String::new();
         std::io::stdin().read_line(&mut answer).ok();

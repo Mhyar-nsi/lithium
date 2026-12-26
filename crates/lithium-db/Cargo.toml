@@ -5,14 +5,18 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "SQLite persistence layer for Lithium"
+description = "SQLite and PostgreSQL persistence layer for Lithium"
 
 [dependencies]
 chrono.workspace = true
 hex.workspace = true
 lithium-core.workspace = true
+native-tls.workspace = true
+postgres.workspace = true
+postgres-native-tls.workspace = true
 rand.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 uuid.workspace = true

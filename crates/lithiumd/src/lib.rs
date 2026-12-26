@@ -201,8 +201,13 @@ fn run_unix(config_path: Option<PathBuf>) -> Result<()> {
 
     let paths = config.paths();
     paths.ensure_base_dirs()?;
-    let db = Arc::new(Database::open(config.database_path())?);
+    let db = Arc::new(Database::open_from_config(&config)?);
     db.integrity_check()?;
+    tracing::info!(
+        backend = db.backend_name(),
+        target = %db.target(),
+        "control-plane database ready"
+    );
     let cli_token = auth::load_or_create_cli_token(&paths)?;
     let ops: SharedOps = Arc::new(lithium_privd::UnixClient::new(config.privd_socket()));
 

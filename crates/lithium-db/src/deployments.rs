@@ -2,7 +2,7 @@ use lithium_core::model::{Deployment, DeploymentState, Trigger};
 use lithium_core::{LithiumError, Result};
 use rusqlite::{params, OptionalExtension, Row};
 
-use crate::{dt_to_text, parse_dt, Database};
+use crate::{dt_to_text, parse_dt, SqliteDb};
 
 const DEPLOYMENT_COLUMNS: &str = "id, app_id, commit_sha, previous_deployment_id, state, trigger, \
 started_at, finished_at, error, release_dir, image, build_metadata";
@@ -34,7 +34,7 @@ fn row_to_deployment(row: &Row<'_>) -> rusqlite::Result<Deployment> {
     })
 }
 
-impl Database {
+impl SqliteDb {
     /// Insert a new deployment in the `queued` state.
     pub fn create_deployment(
         &self,
@@ -299,6 +299,7 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Database;
     use lithium_core::model::ApplicationInput;
 
     fn seed(db: &Database) -> String {

@@ -9,12 +9,93 @@ use crate::paths::LithiumPaths;
 /// Default HTTP listen address. Loopback only until explicitly changed.
 pub const DEFAULT_BIND: &str = "127.0.0.1:8080";
 
+/// Secret text that never reveals its value through `Debug`.
+#[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SecretString(String);
+
+impl SecretString {
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+
+    /// Access the secret value. Callers must not log or display it.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for SecretString {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<redacted>")
+    }
+}
+
+/// Internal control-plane database backend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum DatabaseBackend {
+    /// Embedded SQLite database. Recommended for single-node installations.
+    #[default]
+    Sqlite,
+    /// External PostgreSQL server.
+    Postgres,
+}
+
+impl DatabaseBackend {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Sqlite => "sqlite",
+            Self::Postgres => "postgres",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "sqlite" | "sqlite3" => Some(Self::Sqlite),
+            "postgres" | "postgresql" => Some(Self::Postgres),
+            _ => None,
+        }
+    }
+}
+
+/// Database settings for the Lithium control plane.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DatabaseConfig {
+    /// Selected backend. Defaults to SQLite.
+    pub backend: DatabaseBackend,
+    /// File that contains the PostgreSQL connection URL (mode 0600).
+    /// The `LITHIUM_DATABASE_URL` environment variable takes precedence.
+    pub postgres_url_file: Option<PathBuf>,
+    /// Maximum pooled PostgreSQL connections. Keep this small on small servers.
+    pub postgres_max_connections: u32,
+    /// PostgreSQL connection timeout in seconds.
+    pub postgres_connect_timeout_secs: u64,
+    /// Connection attempts with bounded exponential backoff at startup.
+    pub postgres_connect_retries: u32,
+}
+
+impl Default for DatabaseConfig {
+    fn default() -> Self {
+        Self {
+            backend: DatabaseBackend::Sqlite,
+            postgres_url_file: None,
+            postgres_max_connections: 4,
+            postgres_connect_timeout_secs: 10,
+            postgres_connect_retries: 5,
+        }
+    }
+}
+
 /// Daemon and build configuration, loaded from TOML and environment overrides.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DaemonConfig {
     /// HTTP listen address for the dashboard and API.
     pub bind: String,
+    /// PostgreSQL URL from `LITHIUM_DATABASE_URL`. Never serialized.
+    #[serde(skip)]
+    pub database_url_override: Option<SecretString>,
     /// Data directory (`/var/lib/lithium` by default).
     pub data_dir: PathBuf,
     /// Configuration directory (`/etc/lithium` by default).
@@ -23,6 +104,8 @@ pub struct DaemonConfig {
     pub run_dir: PathBuf,
     /// Optional SQLite database path. Defaults to `<data_dir>/lithium.db`.
     pub db_path: Option<PathBuf>,
+    /// Database backend selection and PostgreSQL settings.
+    pub database: DatabaseConfig,
     /// Tokio worker threads. Kept conservative.
     pub worker_threads: usize,
     /// Maximum number of concurrent builds.
@@ -61,10 +144,12 @@ impl Default for DaemonConfig {
     fn default() -> Self {
         Self {
             bind: DEFAULT_BIND.to_string(),
+            database_url_override: None,
             data_dir: PathBuf::from("/var/lib/lithium"),
             etc_dir: PathBuf::from("/etc/lithium"),
             run_dir: PathBuf::from("/run/lithium"),
             db_path: None,
+            database: DatabaseConfig::default(),
             worker_threads: 2,
             build_concurrency: 1,
             build_memory_mb: 1024,
@@ -149,6 +234,21 @@ impl DaemonConfig {
         if let Some(v) = get("LITHIUM_DB_PATH") {
             self.db_path = Some(PathBuf::from(v));
         }
+        if let Some(v) = get("LITHIUM_DATABASE_BACKEND") {
+            if let Some(backend) = DatabaseBackend::parse(&v) {
+                self.database.backend = backend;
+            }
+        }
+        if let Some(v) = get("LITHIUM_DATABASE_URL_FILE") {
+            self.database.postgres_url_file = Some(PathBuf::from(v));
+        }
+        if let Some(v) = get("LITHIUM_DATABASE_URL").filter(|v| !v.trim().is_empty()) {
+            // The URL is a secret. It is never written to configuration output.
+            self.database_url_override = Some(SecretString::new(v));
+        }
+        if let Some(v) = get("LITHIUM_POSTGRES_MAX_CONNECTIONS").and_then(|v| v.parse().ok()) {
+            self.database.postgres_max_connections = v;
+        }
         if let Some(v) = get("LITHIUM_WORKER_THREADS").and_then(|v| v.parse().ok()) {
             self.worker_threads = v;
         }
@@ -221,6 +321,30 @@ impl DaemonConfig {
                 "session_hours must be between 1 and 720".into(),
             ));
         }
+        if self.database.postgres_max_connections == 0
+            || self.database.postgres_max_connections > 64
+        {
+            return Err(LithiumError::Config(
+                "database.postgres_max_connections must be between 1 and 64".into(),
+            ));
+        }
+        if self.database.postgres_connect_timeout_secs == 0
+            || self.database.postgres_connect_timeout_secs > 120
+        {
+            return Err(LithiumError::Config(
+                "database.postgres_connect_timeout_secs must be between 1 and 120".into(),
+            ));
+        }
+        if self.database.postgres_connect_retries == 0
+            || self.database.postgres_connect_retries > 20
+        {
+            return Err(LithiumError::Config(
+                "database.postgres_connect_retries must be between 1 and 20".into(),
+            ));
+        }
+        if self.database.backend == DatabaseBackend::Postgres {
+            self.database_url()?;
+        }
         if !self.caddy.admin_url.starts_with("http://127.0.0.1:")
             && !self.caddy.admin_url.starts_with("http://localhost:")
             && !self.caddy.admin_url.starts_with("http://[::1]:")
@@ -249,6 +373,62 @@ impl DaemonConfig {
         self.db_path
             .clone()
             .unwrap_or_else(|| self.paths().database_file())
+    }
+
+    /// Resolve the PostgreSQL connection URL from `LITHIUM_DATABASE_URL` or the
+    /// configured URL file. The value is a secret; never log or print it.
+    pub fn database_url(&self) -> Result<String> {
+        if let Some(url) = &self.database_url_override {
+            let url = url.expose();
+            if !url.starts_with("postgres://") && !url.starts_with("postgresql://") {
+                return Err(LithiumError::Config(
+                    "LITHIUM_DATABASE_URL must start with postgres:// or postgresql://".into(),
+                ));
+            }
+            return Ok(url.to_string());
+        }
+        let path = self.database.postgres_url_file.as_ref().ok_or_else(|| {
+            LithiumError::Config(
+                "database.backend is postgres but neither LITHIUM_DATABASE_URL nor \
+                 database.postgres_url_file is configured"
+                    .into(),
+            )
+        })?;
+        let text = std::fs::read_to_string(path).map_err(|e| {
+            LithiumError::Config(format!(
+                "cannot read PostgreSQL URL file {}: {e}",
+                path.display()
+            ))
+        })?;
+        let url = text.trim().to_string();
+        if !url.starts_with("postgres://") && !url.starts_with("postgresql://") {
+            return Err(LithiumError::Config(format!(
+                "{} does not contain a postgres:// URL",
+                path.display()
+            )));
+        }
+        Ok(url)
+    }
+
+    /// Human-readable database description without credentials.
+    pub fn database_summary(&self) -> String {
+        match self.database.backend {
+            DatabaseBackend::Sqlite => {
+                format!("sqlite ({})", self.database_path().display())
+            }
+            DatabaseBackend::Postgres => {
+                let source = if self.database_url_override.is_some() {
+                    "LITHIUM_DATABASE_URL".to_string()
+                } else {
+                    self.database
+                        .postgres_url_file
+                        .as_ref()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_else(|| "not configured".into())
+                };
+                format!("postgres (URL from {source})")
+            }
+        }
     }
 
     /// Unix socket of the privileged helper.
@@ -310,6 +490,47 @@ mod tests {
         assert_eq!(config.bind, "127.0.0.1:9090");
         assert_eq!(config.worker_threads, 3);
         assert!(config.cookie_secure);
+    }
+
+    #[test]
+    fn database_backend_selection_and_secret_redaction() {
+        let config: DaemonConfig = toml::from_str(
+            r#"
+[database]
+backend = "postgres"
+postgres_url_file = "/nonexistent/lithium-url"
+"#,
+        )
+        .unwrap();
+        assert_eq!(config.database.backend, DatabaseBackend::Postgres);
+        assert!(
+            config.validate().is_err(),
+            "missing URL file must fail validation"
+        );
+        assert!(config.database_summary().contains("postgres"));
+
+        let mut config = DaemonConfig::default();
+        config.apply_env(|key| match key {
+            "LITHIUM_DATABASE_URL" => Some("postgres://lithium:topsecret@db:5432/lithium".into()),
+            _ => None,
+        });
+        assert_eq!(
+            config.database_url().unwrap(),
+            "postgres://lithium:topsecret@db:5432/lithium"
+        );
+        let shown = format!("{config:?}");
+        assert!(!shown.contains("topsecret"), "Debug output leaked the URL");
+        assert!(config.validate().is_ok());
+
+        let bad: DaemonConfig = toml::from_str(
+            r#"
+[database]
+backend = "sqlite"
+postgres_max_connections = 0
+"#,
+        )
+        .unwrap();
+        assert!(bad.validate().is_err());
     }
 
     #[test]

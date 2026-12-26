@@ -4,7 +4,7 @@ use lithium_core::{LithiumError, Result};
 use rand::RngCore;
 use rusqlite::{params, OptionalExtension, Row};
 
-use crate::{dt_to_text, parse_dt, Database};
+use crate::{dt_to_text, parse_dt, SqliteDb};
 
 /// Audit log entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,7 +40,7 @@ fn row_to_domain(row: &Row<'_>) -> rusqlite::Result<Domain> {
     })
 }
 
-impl Database {
+impl SqliteDb {
     // ----- settings ---------------------------------------------------------
 
     pub fn get_setting(&self, key: &str) -> Result<Option<String>> {
@@ -455,6 +455,7 @@ pub fn restore_database(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Database;
     use lithium_core::model::ApplicationInput;
 
     fn seed(db: &Database) -> String {

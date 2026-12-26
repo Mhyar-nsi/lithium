@@ -19,6 +19,14 @@ cookie_secure = false
 # Public base URL used for generated webhook links, for example "https://lithium.example.com".
 # public_url = "https://lithium.example.com"
 
+[database]
+# Managed by `lithium install`. Use `lithium db migrate` to switch backends.
+backend = "sqlite"
+# postgres_url_file = "/etc/lithium/secrets/database-url"
+postgres_max_connections = 4
+postgres_connect_timeout_secs = 10
+postgres_connect_retries = 5
+
 [caddy]
 enabled = false
 config_path = "/etc/lithium/caddy/Caddyfile"

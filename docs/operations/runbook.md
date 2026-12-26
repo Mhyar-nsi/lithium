@@ -37,15 +37,28 @@ entry `/usr/lib/tmpfiles.d/lithium.conf` recreates it at boot).
 | Railpack rejected | Only Railpack 0.x is supported; check `railpack --version` matches `railpack_path`. |
 | Compose file rejected | Only the documented Compose subset is accepted; unsupported keys are errors. |
 | Database integrity failure at start | Restore the latest backup offline (`lithium backup restore <file> --yes` with `lithiumd` stopped). |
+| PostgreSQL connection failure | Check `lithium doctor` database line, the URL file mode, server reachability, credentials and `sslmode` (`verify-full` needs a trusted CA or `sslrootcert`). Lithium retries the initial connection and reconnects closed pooled connections automatically. |
+| `lithium db migrate` says the daemon is running | Stop `lithiumd` first; the source database must be write-consistent. |
 
 ## Backups
 
-- `lithium backup create` runs `VACUUM INTO <data>/backups/lithium-<timestamp>.db`
-  through the API. Copy backups off the host regularly.
+- `lithium backup create` calls the API. SQLite writes
+  `<data>/backups/lithium-<timestamp>.db` (`VACUUM INTO`); PostgreSQL writes
+  `<data>/backups/lithium-<timestamp>.snapshot.json` (logical snapshot with
+  schema version, row counts and SHA-256 checksum). Copy backups off the host
+  regularly; backups are not pruned automatically.
 - `lithium backup restore <file> --yes` requires `lithiumd` to be stopped; the
-  command refuses if `/health` answers.
+  command refuses if `/health` answers. Every restore verifies the checksum and
+  row counts first; a failed restore leaves the current data unchanged.
+- `.snapshot.json` backups restore into PostgreSQL and into SQLite. `.db`
+  backups restore into SQLite only.
 - Persistent application data is not part of the database backup; back up
   `<data>/apps/*/data` separately.
+- Changing backend: stop `lithiumd`, run `sudo lithium db migrate --to postgres
+  --url-file /etc/lithium/secrets/database-url --switch` (or `--to sqlite
+  --sqlite-path <path> --switch`), start `lithiumd`. A pre-migration snapshot is
+  written to `<data>/backups/pre-migrate-<timestamp>.snapshot.json` and the old
+  database is never modified. See [database](../database.md).
 
 ## Logs and retention
 

@@ -17,6 +17,28 @@ All notable changes to Lithium are documented in this file. The format follows
 
 ### Added
 
+- PostgreSQL backend for the control plane next to SQLite: bounded connection
+  pool, connect timeout, bounded retries with exponential backoff, libpq-style
+  `sslmode` with certificate verification, advisory-locked migrations and
+  automatic discard/reconnect of closed connections. Selected with
+  `[database] backend`. Credentials come from a 0640 file or
+  `LITHIUM_DATABASE_URL` and are redacted everywhere.
+- Installer database step: interactive `[1] SQLite / [2] PostgreSQL` wizard
+  (hidden password prompt, connectivity and schema verification) and
+  non-interactive `--database sqlite|postgres`, `--db-path`,
+  `--database-url-file` flags. Re-install keeps the existing backend.
+- Verified logical snapshots for PostgreSQL backups and cross-backend data
+  movement: schema version, row counts and SHA-256 checksum are checked before
+  any restore. `lithium backup create` and `lithium backup restore` work for
+  both backends; `.snapshot.json` restores into either backend.
+- `lithium db status` and `lithium db migrate --to sqlite|postgres` with
+  pre-migration backup, post-migration data verification and `--switch` to
+  update the configuration file. The source database is never modified.
+- `lithium doctor` now checks database reachability and schema version,
+  PostgreSQL URL file permissions, Node.js/npm/Python availability and free
+  disk space.
+- PostgreSQL integration test suite (`crates/lithium-db/tests/backends.rs`) and
+  `docs/database.md`.
 - Long dashboard values (repository URLs, webhook secrets, hostnames, paths,
   release directories, audit details) are shown on one line with an ellipsis;
   the full text opens in a tooltip on hover or keyboard focus.

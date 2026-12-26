@@ -1,6 +1,7 @@
 //! `lithium` command-line interface.
 
 mod client;
+mod dbcmd;
 mod ops;
 
 use std::path::PathBuf;
@@ -43,6 +44,16 @@ enum Commands {
         /// Install but do not enable or start the services
         #[arg(long)]
         no_start: bool,
+        /// Control-plane database backend: sqlite or postgres.
+        /// Ask interactively when omitted on a terminal.
+        #[arg(long, value_name = "BACKEND")]
+        database: Option<String>,
+        /// SQLite database file (used with --database sqlite)
+        #[arg(long, value_name = "PATH")]
+        db_path: Option<PathBuf>,
+        /// File containing the PostgreSQL URL (used with --database postgres)
+        #[arg(long, value_name = "PATH")]
+        database_url_file: Option<PathBuf>,
     },
     /// Remove services and binaries but keep application data (Linux, root)
     Uninstall {
@@ -63,6 +74,11 @@ enum Commands {
         #[command(subcommand)]
         command: BackupCmd,
     },
+    /// Internal database status and backend migration
+    Db {
+        #[command(subcommand)]
+        command: DatabaseCmd,
+    },
     /// Manage applications
     App {
         #[command(subcommand)]
@@ -79,6 +95,33 @@ enum Commands {
 enum ConfigCmd {
     /// Validate the daemon configuration and print effective values
     Validate,
+}
+
+#[derive(Subcommand, Debug)]
+enum DatabaseCmd {
+    /// Show the configured backend, schema version and data counts
+    Status,
+    /// Copy all data to the other backend (SQLite <-> PostgreSQL)
+    Migrate {
+        /// Target backend: sqlite or postgres
+        #[arg(long, value_name = "BACKEND")]
+        to: String,
+        /// File containing the PostgreSQL URL (--to postgres)
+        #[arg(long, value_name = "PATH")]
+        url_file: Option<PathBuf>,
+        /// Target SQLite database file (--to sqlite)
+        #[arg(long, value_name = "PATH")]
+        sqlite_path: Option<PathBuf>,
+        /// Replace data that already exists in the target database
+        #[arg(long)]
+        replace: bool,
+        /// Update the configuration file to use the target backend
+        #[arg(long)]
+        switch: bool,
+        /// Skip the confirmation prompt
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -398,7 +441,32 @@ fn run(cli: Cli) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Commands::Doctor => ops::doctor(cli.config.as_ref()),
-        Commands::Install { no_start } => ops::install(cli.config.as_ref(), no_start),
+        Commands::Install {
+            no_start,
+            database,
+            db_path,
+            database_url_file,
+        } => {
+            let database = match database {
+                Some(value) => Some(
+                    lithium_core::config::DatabaseBackend::parse(&value).ok_or_else(|| {
+                        LithiumError::Invalid(format!(
+                            "unknown database backend '{value}'; use sqlite or postgres"
+                        ))
+                    })?,
+                ),
+                None => None,
+            };
+            ops::install(
+                cli.config.as_ref(),
+                ops::InstallOptions {
+                    no_start,
+                    database,
+                    db_path,
+                    database_url_file,
+                },
+            )
+        }
         Commands::Uninstall { purge, yes } => ops::uninstall(cli.config.as_ref(), purge, yes),
         Commands::Config { command } => match command {
             ConfigCmd::Validate => {
@@ -408,7 +476,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 println!("data_dir: {}", config.data_dir.display());
                 println!("etc_dir: {}", config.etc_dir.display());
                 println!("run_dir: {}", config.run_dir.display());
-                println!("database: {}", config.database_path().display());
+                println!("database: {}", config.database_summary());
                 println!("worker_threads: {}", config.worker_threads);
                 println!("build_concurrency: {}", config.build_concurrency);
                 println!("caddy enabled: {}", config.caddy.enabled);
@@ -417,6 +485,10 @@ fn run(cli: Cli) -> Result<ExitCode> {
             }
         },
         Commands::Backup { command } => handle_backup(cli.config.as_ref(), command),
+        Commands::Db { command } => {
+            let config = load_config(cli.config.as_ref())?;
+            dbcmd::run(&config, cli.config.as_ref(), command)
+        }
         Commands::App { command } => handle_app(cli.config.as_ref(), command),
         Commands::Deployments { command } => handle_deployments(cli.config.as_ref(), command),
     }
@@ -447,9 +519,9 @@ fn handle_backup(config_arg: Option<&PathBuf>, command: BackupCmd) -> Result<Exi
             }
             if !yes {
                 print!(
-                    "Restore {} over {}? This replaces the current database. Type 'yes' to continue: ",
+                    "Restore {} over the {} database? This replaces the current database. Type 'yes' to continue: ",
                     file.display(),
-                    config.database_path().display()
+                    config.database_summary()
                 );
                 use std::io::Write;
                 let _ = std::io::stdout().flush();
@@ -460,7 +532,8 @@ fn handle_backup(config_arg: Option<&PathBuf>, command: BackupCmd) -> Result<Exi
                     return Ok(ExitCode::from(1));
                 }
             }
-            lithium_db::restore_database(&config.database_path(), &file)?;
+            let db = lithium_db::Database::open_from_config(&config)?;
+            db.restore_from_backup(&file)?;
             println!("database restored from {}", file.display());
             Ok(ExitCode::SUCCESS)
         }

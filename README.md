@@ -44,12 +44,12 @@ helper (`lithium-privd`) and a matching `lithium` CLI.
 | **Strategies** | `native`, `static`, `dockerfile`, `compose`, `railpack` (0.x) |
 | **Deployments** | Bounded build queue, state machine, live logs, cancellation, timeouts |
 | **Reliability** | Health checks (HTTP path / TCP port), automatic rollback, manual rollback |
-| **Persistence** | SQLite (WAL, embedded migrations), `VACUUM INTO` backups, offline restore |
+| **Persistence** | SQLite (WAL, embedded migrations) or PostgreSQL (pooled, TLS, advisory-locked migrations); verified backups, offline restore, backend migration |
 | **Dashboard** | Overview, apps, env vars, domains, volumes, deployments with live SSE logs, servers, settings |
 | **API** | JSON API under `/api/v1` with loopback bearer token or session cookie + CSRF |
 | **Webhooks** | GitHub / Gitea / GitLab push events, HMAC/token verification, branch filter, replay protection |
 | **Reverse proxy** | Optional Caddy integration: one managed Caddyfile, validate + reload via admin API |
-| **CLI** | `status`, `doctor`, `install`/`uninstall`, app + env + domain + deployment + backup commands |
+| **CLI** | `status`, `doctor`, `install`/`uninstall`, `db status`/`db migrate`, app + env + domain + deployment + backup commands |
 | **Security** | Argon2id, sessions, CSRF, CSP/no-store headers, strict helper protocol, hardened units |
 
 ## Architecture
@@ -61,7 +61,7 @@ helper (`lithium-privd`) and a matching `lithium` CLI.
                               |
                      +------------------+
                      |     lithiumd     |  unprivileged user "lithium"
-                     |  dashboard / API |  SQLite + files in /var/lib/lithium
+                     |  dashboard / API |  SQLite or PostgreSQL + files
                      |  deploy engine   |
                      +--------+---------+
                               | Unix socket, length-prefixed JSON, SO_PEERCRED
@@ -95,8 +95,12 @@ deployments. Optional: Caddy, Podman/Docker, Railpack 0.x.
 # 1. Build
 cargo build --workspace --release
 
-# 2. Install (binaries, system user, directory layout, units, default config)
+# 2. Install (binaries, system user, directories, units, database choice)
+#    On a terminal this opens a wizard: [1] SQLite (default) or [2] PostgreSQL.
 sudo ./target/release/lithium install
+# Non-interactive:
+# sudo ./target/release/lithium install --database sqlite
+# sudo ./target/release/lithium install --database postgres --database-url-file /root/lithium-db-url
 
 # 3. Check
 sudo lithium doctor
@@ -167,6 +171,11 @@ lithium deployments logs <deployment-id>
 lithium deployments cancel <deployment-id>
 lithium backup create
 sudo systemctl stop lithiumd && lithium backup restore <file> --yes && sudo systemctl start lithiumd
+
+# Database backend status and migration (daemon stopped)
+lithium db status
+sudo systemctl stop lithiumd && sudo lithium db migrate --to postgres \
+  --url-file /etc/lithium/secrets/database-url --switch && sudo systemctl start lithiumd
 ```
 
 The CLI reads the bearer token from `<run_dir>/cli.token` (mode 0600, created
@@ -250,10 +259,14 @@ caddy_path = "caddy"
 ```
 
 Environment overrides: `LITHIUM_BIND`, `LITHIUM_DATA_DIR`, `LITHIUM_ETC_DIR`,
-`LITHIUM_RUN_DIR`, `LITHIUM_DB_PATH`, `LITHIUM_WORKER_THREADS`,
+`LITHIUM_RUN_DIR`, `LITHIUM_DB_PATH`, `LITHIUM_DATABASE_BACKEND`,
+`LITHIUM_DATABASE_URL`, `LITHIUM_DATABASE_URL_FILE`,
+`LITHIUM_POSTGRES_MAX_CONNECTIONS`, `LITHIUM_WORKER_THREADS`,
 `LITHIUM_BUILD_CONCURRENCY`, `LITHIUM_COOKIE_SECURE`,
 `LITHIUM_ALLOW_PUBLIC_BIND`, `LITHIUM_LOG`. Full reference:
 [docs/installation/linux.md](docs/installation/linux.md#configuration-reference).
+Database backends, TLS, migration and backups:
+[docs/database.md](docs/database.md).
 
 ## Repository webhooks
 

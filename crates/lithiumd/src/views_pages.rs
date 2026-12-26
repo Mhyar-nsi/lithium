@@ -181,7 +181,7 @@ pub fn servers_page(
                 dl class="kv" style="grid-template-columns: 140px 1fr" {
                     dt { "Privileged helper" } dd { span class={"badge " (if privd_status.starts_with("ok") { "ok" } else { "warn" })} { (tip(privd_status)) } }
                     dt { "Caddy integration" } dd { span class={"badge " (if caddy_enabled { "ok" } else { "" })} { (if caddy_enabled { "Enabled" } else { "Disabled" }) } }
-                    dt { "Database" } dd class="mono small" { (tip(&config.database_path().display().to_string())) }
+                    dt { "Database" } dd class="mono small" { (tip(&config.database_summary())) }
                     dt { "Data directory" } dd class="mono small" { (tip(&paths.data_dir.display().to_string())) }
                     dt { "Config directory" } dd class="mono small" { (tip(&paths.etc_dir.display().to_string())) }
                     dt { "Runtime directory" } dd class="mono small" { (tip(&paths.run_dir.display().to_string())) }
@@ -325,7 +325,7 @@ pub fn settings_page(
                         dt { "Data directory" } dd class="mono small" { (tip(&config.data_dir.display().to_string())) }
                         dt { "Configuration directory" } dd class="mono small" { (tip(&config.etc_dir.display().to_string())) }
                         dt { "Runtime directory" } dd class="mono small" { (tip(&config.run_dir.display().to_string())) }
-                        dt { "Database" } dd class="mono small" { (tip(&config.database_path().display().to_string())) }
+                        dt { "Database" } dd class="mono small" { (tip(&config.database_summary())) }
                         dt { "Worker threads" } dd { (config.worker_threads) }
                         dt { "Build concurrency" } dd { (config.build_concurrency) }
                         dt { "Build memory limit" } dd { (config.build_memory_mb) " MiB" }
@@ -341,7 +341,7 @@ pub fn settings_page(
                 div class="card section" {
                     h2 { "Backups" }
                     p class="small muted" style="margin:8px 0 10px" {
-                        "Backups are consistent SQLite copies written to the backup directory with owner-only permissions."
+                        "SQLite backups are consistent copies; PostgreSQL backups are verified logical snapshots. Both are written to the backup directory with owner-only permissions."
                     }
                     form method="post" action="/settings/backup" class="inline" {
                         input type="hidden" name="_csrf" value=(csrf);

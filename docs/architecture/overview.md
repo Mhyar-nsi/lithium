@@ -27,7 +27,7 @@ Lithium is a Rust workspace with seven crates:
 | Crate | Responsibility |
 | ----- | -------------- |
 | `lithium-core` | Domain model, configuration, validation, path layout, resource detection, deployment state machine. |
-| `lithium-db` | SQLite access (rusqlite, bundled), migrations, CRUD for apps, deployments, users, sessions, env vars, domains, volumes, audit events, webhook secrets and deliveries, backups. |
+| `lithium-db` | SQLite (rusqlite, bundled) and PostgreSQL (postgres + native-tls) backends behind one `Database` handle: migrations, CRUD for apps, deployments, users, sessions, env vars, domains, volumes, audit events, webhook secrets and deliveries, backups and logical snapshots. |
 | `lithium-runtime` | `RuntimeProvider` trait and adapters: `SystemdProvider` (native units through the privileged helper), `PodmanProvider`, `DockerProvider`. |
 | `lithium-build` | Repository checkout, strategy detection/build (native, static, Railpack, Dockerfile, Compose), managed Caddyfile, deployment engine, build queue, rollback, logging. |
 | `lithium-privd` | Protocol types, server loop, Unix socket client, `PrivilegedOps` trait and `MockOps` for tests. |
@@ -49,7 +49,7 @@ Lithium is a Rust workspace with seven crates:
 
 ```text
 /var/lib/lithium/
-  lithium.db                                   SQLite database (WAL)
+  lithium.db                                   SQLite database (WAL); not used with PostgreSQL
   apps/<app-id>/releases/<deployment-id>/       immutable release directories
   apps/<app-id>/current -> releases/<id>        symlink switched after health passes
   apps/<app-id>/data/                           persistent application data
@@ -57,7 +57,9 @@ Lithium is a Rust workspace with seven crates:
   builds/                                       temporary build roots (cleaned)
   logs/deployments/<deployment-id>.log          bounded deployment logs (2 MiB)
   logs/apps/<app-id>.log                        runtime log excerpts where available
-  backups/lithium-YYYYMMDD-HHMMSS.db            VACUUM INTO backups
+  backups/lithium-YYYYMMDD-HHMMSS.db            SQLite VACUUM INTO backups
+  backups/lithium-YYYYMMDD-HHMMSS.snapshot.json PostgreSQL logical snapshots
+  backups/pre-migrate-<timestamp>.snapshot.json written before db migrate
 /etc/lithium/
   config.toml                                   daemon configuration
   secrets/                                      protected secret files
@@ -114,10 +116,23 @@ outcome. Manual rollback creates a new deployment record with trigger
 
 ## Database
 
-SQLite in WAL mode with foreign keys and a 5 second busy timeout. Writes go
-through one serialized writer connection; reads use a small pool (maximum 4).
-Migrations are embedded and applied idempotently at startup; `PRAGMA
-integrity_check` runs before serving. Backups use `VACUUM INTO`.
+Two interchangeable backends behind `lithium_db::Database`, selected by
+`[database] backend`:
+
+- **SQLite** (default): WAL mode, foreign keys, 5 second busy timeout. One
+  serialized writer connection; reads use a small pool (maximum 4). Migrations
+  are embedded and applied idempotently at startup; `PRAGMA integrity_check`
+  runs before serving. Backups use `VACUUM INTO`.
+- **PostgreSQL**: bounded pool (default 4 connections), connect timeout,
+  bounded connection retry with exponential backoff, libpq-style `sslmode` with
+  certificate verification (`verify-ca`/`verify-full`, optional `sslrootcert`),
+  advisory-locked migrations, closed-connection detection and reconnect. The
+  URL is read from a 0640 file or `LITHIUM_DATABASE_URL` and is redacted in
+  every output.
+
+Logical snapshots (JSON with schema version, counts and a SHA-256 checksum)
+back up PostgreSQL, move data between backends (`lithium db migrate`) and are
+verified before every restore. See [database.md](../database.md).
 
 ## Reverse proxy (optional)
 

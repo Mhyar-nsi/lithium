@@ -124,7 +124,7 @@ resource limits must be within documented ranges.
 
 | Method | Path | Description |
 | ------ | ---- | ----------- |
-| POST | `/api/v1/backups` | Run `VACUUM INTO` to `<data>/backups/lithium-<timestamp>.db`; returns the path. |
+| POST | `/api/v1/backups` | Create a database backup in `<data>/backups/`. SQLite: `lithium-<timestamp>.db` (`VACUUM INTO`). PostgreSQL: `lithium-<timestamp>.snapshot.json` (logical snapshot). Returns the path. |
 | GET | `/api/v1/audit?limit=100` | Recent audit events (1–500). |
 | POST | `/webhooks/{app_id}` | Repository webhook receiver. No bearer auth; verified by signature/token. |
 

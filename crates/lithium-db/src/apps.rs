@@ -6,7 +6,7 @@ use lithium_core::{LithiumError, Result};
 use rusqlite::{params, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
-use crate::{dt_to_text, parse_dt, Database};
+use crate::{dt_to_text, parse_dt, SqliteDb};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct StoredConfig {
@@ -21,15 +21,15 @@ pub(crate) struct StoredConfig {
     pub shutdown_timeout_secs: u64,
 }
 
-fn default_restart_policy() -> String {
+pub(crate) fn default_restart_policy() -> String {
     "on-failure".to_string()
 }
 
-fn default_startup_timeout() -> u64 {
+pub(crate) fn default_startup_timeout() -> u64 {
     30
 }
 
-fn default_shutdown_timeout() -> u64 {
+pub(crate) fn default_shutdown_timeout() -> u64 {
     15
 }
 
@@ -90,7 +90,7 @@ fn row_to_application(row: &Row<'_>) -> rusqlite::Result<Application> {
     Ok(app)
 }
 
-impl Database {
+impl SqliteDb {
     /// List all applications ordered by name.
     pub fn list_applications(&self) -> Result<Vec<Application>> {
         self.with_read(|conn| {
@@ -229,7 +229,7 @@ impl Database {
     }
 }
 
-fn stored_config(input: &ApplicationInput) -> StoredConfig {
+pub(crate) fn stored_config(input: &ApplicationInput) -> StoredConfig {
     StoredConfig {
         build: input.build.clone(),
         health: input.health.clone(),
@@ -254,6 +254,7 @@ fn map_unique(err: rusqlite::Error) -> LithiumError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Database;
 
     fn input(name: &str) -> ApplicationInput {
         ApplicationInput {
