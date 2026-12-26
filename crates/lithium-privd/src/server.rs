@@ -370,6 +370,10 @@ fn validate_unit_content(app_id: &str, content: &str) -> PrivResult<()> {
         if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(';') {
             continue;
         }
+        // Section headers such as [Unit], [Service] and [Install] are valid.
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            continue;
+        }
         let Some((key, value)) = trimmed.split_once('=') else {
             return Err(PrivError::Invalid("malformed unit line".into()));
         };
@@ -701,6 +705,14 @@ fn is_root() -> bool {
 mod tests {
     use super::*;
     use crate::protocol::{self, Operation, OperationResult, Request, Response};
+
+    #[test]
+    fn unit_validation_accepts_section_headers() {
+        let unit = "[Unit]\nDescription=lithium-app-demo.service\n\n[Service]\nUser=lithium-demo\nGroup=lithium-demo\nExecStart=/bin/sh -c \"sleep 1\"\n\n[Install]\nWantedBy=multi-user.target\n";
+        assert!(validate_unit_content("demo", unit).is_ok());
+        let bad = "[Unit]\nDescription=lithium-app-demo.service\nnot a directive\n";
+        assert!(validate_unit_content("demo", bad).is_err());
+    }
 
     #[test]
     fn resolve_fixed_accepts_symlinked_system_binaries() {
