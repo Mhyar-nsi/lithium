@@ -14,8 +14,8 @@ use crate::forms::AppForm;
 pub const CSS: &str = include_str!("../../../web/static/css/app.css");
 pub const JS: &str = include_str!("../../../web/static/js/app.js");
 // Bump the suffix when embedded CSS or JS changes so browsers pick up the new assets.
-const CSS_URL: &str = concat!("/static/css/app.css?v=", env!("CARGO_PKG_VERSION"), "-2");
-const JS_URL: &str = concat!("/static/js/app.js?v=", env!("CARGO_PKG_VERSION"), "-2");
+const CSS_URL: &str = concat!("/static/css/app.css?v=", env!("CARGO_PKG_VERSION"), "-3");
+const JS_URL: &str = concat!("/static/js/app.js?v=", env!("CARGO_PKG_VERSION"), "-3");
 
 /// Application row with runtime status for list and overview pages.
 pub struct AppView {
