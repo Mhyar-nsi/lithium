@@ -375,3 +375,22 @@ as described in [SECURITY.md](SECURITY.md).
 ## License
 
 MIT © Mhyar-nsi. See [LICENSE](LICENSE).
+
+## Website
+
+The official website lives in a separate repository,
+[Mhyar-nsi/lithium-website](https://github.com/Mhyar-nsi/lithium-website), and is
+linked here as a Git Submodule at `website/`. A normal clone does not download
+it. Use `git clone --recurse-submodules` if you want the website source.
+
+GitHub Actions builds the pinned Submodule commit and publishes it to
+<https://mhyar-nsi.github.io/lithium/> through
+`.github/workflows/deploy-pages.yml`. To update the site, push a commit in the
+website repository, then update the pointer here:
+
+```bash
+git submodule update --remote website
+git add website
+git commit -m "chore: update website"
+git push
+```
