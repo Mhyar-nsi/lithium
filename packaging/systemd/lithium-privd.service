@@ -14,7 +14,10 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectHome=yes
 ProtectSystem=strict
-ReadWritePaths=/var/lib/lithium /etc/lithium /run/lithium /etc/systemd/system
+# The helper creates system users with useradd/userdel, which write and lock
+# /etc/passwd, /etc/group, /etc/shadow and /etc/gshadow (and temporary files in
+# /etc). All other host paths stay read-only under ProtectSystem=strict.
+ReadWritePaths=/var/lib/lithium /etc /run/lithium
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes

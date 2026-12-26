@@ -1131,6 +1131,21 @@ mod unit_file_tests {
             .lines()
             .any(|line| line.trim() == "SocketMode=0660"));
     }
+
+    #[test]
+    fn privileged_helper_unit_can_manage_system_users() {
+        let writable = UNIT_PRIVD
+            .lines()
+            .find_map(|line| line.strip_prefix("ReadWritePaths="))
+            .expect("ReadWritePaths must be set");
+        let paths: Vec<&str> = writable.split_whitespace().collect();
+        assert!(
+            paths.contains(&"/etc"),
+            "useradd needs write access to /etc"
+        );
+        assert!(paths.contains(&"/var/lib/lithium"));
+        assert!(paths.contains(&"/run/lithium"));
+    }
 }
 
 #[cfg(not(unix))]
