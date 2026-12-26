@@ -78,9 +78,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: rustsec/audit-check@v2.0.0
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: dtolnay/rust-toolchain@stable
+      # Run cargo audit directly instead of a check-run action. The workflow
+      # token has read-only permissions and cannot create check runs.
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+      - name: Audit dependencies against the RustSec advisory database
+        run: cargo audit
 
   release-build:
     name: Release build (${{ matrix.target }})

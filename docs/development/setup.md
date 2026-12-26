@@ -3,7 +3,7 @@
 ## Requirements
 
 - Rust toolchain (the repository pins one in `rust-toolchain.toml`; minimum
-  supported version is 1.80).
+  supported version is 1.89).
 - `git` for tests that exercise local repository cloning (the engine tests use
   local repositories and skip network access).
 - On Linux: nothing else for unit/integration tests. Root and systemd are not

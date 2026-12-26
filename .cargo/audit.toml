@@ -1,0 +1,7 @@
+# cargo-audit configuration.
+#
+# RUSTSEC-2026-0543 ("chrono is unmaintained") is informational only. chrono is
+# used for timestamps across the workspace; replacing it is a separate change.
+# Every other advisory, including new ones, still fails the audit.
+[advisories]
+ignore = ["RUSTSEC-2026-0543"]

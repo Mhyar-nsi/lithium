@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use lithium_core::model::RuntimeKind;
 use lithium_core::{LithiumError, Result};
-use serde_yaml::Value;
+use serde_norway::Value;
 
 use crate::logger::LogSink;
 use crate::process::{run_capture, run_logged, CancelToken, RunOutcome};
@@ -66,7 +66,7 @@ pub fn validate_compose(content: &str) -> Result<ComposeSummary> {
             "Compose file is larger than 512 KiB".into(),
         ));
     }
-    let root: Value = serde_yaml::from_str(content)
+    let root: Value = serde_norway::from_str(content)
         .map_err(|e| LithiumError::Invalid(format!("invalid Compose YAML: {e}")))?;
     let map = root
         .as_mapping()
@@ -227,7 +227,7 @@ fn yaml_key(value: &Value) -> Result<String> {
         .ok_or_else(|| LithiumError::Invalid("Compose keys must be strings".into()))
 }
 
-fn optional_named_map(root: &serde_yaml::Mapping, key: &str, label: &str) -> Result<Vec<String>> {
+fn optional_named_map(root: &serde_norway::Mapping, key: &str, label: &str) -> Result<Vec<String>> {
     let Some(value) = root.get(Value::from(key)) else {
         return Ok(Vec::new());
     };

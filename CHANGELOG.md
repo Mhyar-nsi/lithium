@@ -6,6 +6,18 @@ All notable changes to Lithium are documented in this file. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- Upgrade rusqlite to 0.41 and libsqlite3-sys to 0.39.1, which bundles SQLite
+  3.54.1 and fixes RUSTSEC-2026-0459 (CVE-2026-119375). This raises the
+  minimum Rust version to 1.89.
+- Replace the deprecated serde_yaml dependency with the maintained
+  serde_norway fork. This removes the unmaintained unsafe-libyaml crate.
+- Run `cargo audit` directly in the CI dependency audit job instead of the
+  audit-check action, which needs check-run permissions the workflow token
+  does not have. Acknowledge the informational chrono advisory
+  (RUSTSEC-2026-0543) in `.cargo/audit.toml`.
+
 ### Added
 
 - Project detection engine in `lithium-core` (`detect` module) with separate

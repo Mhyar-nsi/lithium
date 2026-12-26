@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/Mhyar-nsi/lithium/actions/workflows/ci.yml/badge.svg)](https://github.com/Mhyar-nsi/lithium/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Rust 1.80+](https://img.shields.io/badge/rust-1.80%2B-orange.svg)](rust-toolchain.toml)
+[![Rust 1.89+](https://img.shields.io/badge/rust-1.89%2B-orange.svg)](rust-toolchain.toml)
 
 **A lightweight, self-hosted deployment and server-management platform, written in Rust.**
 
@@ -87,7 +87,7 @@ Workspace crates: `lithium-core`, `lithium-db`, `lithium-runtime`,
 
 ## Quick start (Linux, systemd host)
 
-Requirements: Linux with systemd, root access for installation, Rust (1.80+;
+Requirements: Linux with systemd, root access for installation, Rust (1.89+;
 the pinned toolchain is used automatically). `git` is required for repository
 deployments. Optional: Caddy, Podman/Docker, Railpack 0.x.
 
