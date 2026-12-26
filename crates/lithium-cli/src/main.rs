@@ -39,6 +39,11 @@ enum Commands {
     Status,
     /// Check host prerequisites and daemon health
     Doctor,
+    /// Detect project languages, frameworks and build commands
+    Build {
+        #[command(subcommand)]
+        command: BuildCmd,
+    },
     /// Install the systemd units, directories and configuration (Linux, root)
     Install {
         /// Install but do not enable or start the services
@@ -95,6 +100,34 @@ enum Commands {
 enum ConfigCmd {
     /// Validate the daemon configuration and print effective values
     Validate,
+}
+
+#[derive(Subcommand, Debug)]
+enum BuildCmd {
+    /// Detect the language, framework and commands of a project directory
+    Detect {
+        /// Project directory (default: current directory)
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show the effective build plan (lithium.toml + automatic detection)
+    Plan {
+        /// Project directory (default: current directory)
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Application directory inside the repository (monorepos)
+        #[arg(long, value_name = "DIR")]
+        working_directory: Option<String>,
+        /// Print a starter lithium.toml for the detected project
+        #[arg(long)]
+        generate: bool,
+        /// Print the result as JSON
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -484,6 +517,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
                 Ok(ExitCode::SUCCESS)
             }
         },
+        Commands::Build { command } => handle_build(command),
         Commands::Backup { command } => handle_backup(cli.config.as_ref(), command),
         Commands::Db { command } => {
             let config = load_config(cli.config.as_ref())?;
@@ -491,6 +525,138 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }
         Commands::App { command } => handle_app(cli.config.as_ref(), command),
         Commands::Deployments { command } => handle_deployments(cli.config.as_ref(), command),
+    }
+}
+
+fn handle_build(command: BuildCmd) -> Result<ExitCode> {
+    use lithium_core::project;
+    match command {
+        BuildCmd::Detect { path, json } => {
+            if !path.is_dir() {
+                eprintln!("error: {} is not a directory", path.display());
+                return Ok(ExitCode::from(2));
+            }
+            let detection = lithium_core::detect::detect(&path);
+            if json {
+                print_json(&serde_json::json!(detection));
+            } else if detection.candidates.is_empty() {
+                println!("No supported project detected in {}", path.display());
+            } else {
+                for (index, c) in detection.candidates.iter().enumerate() {
+                    let label = if index == 0 {
+                        "recommended"
+                    } else {
+                        "alternative"
+                    };
+                    let framework = c.framework.as_deref().unwrap_or("none");
+                    let runtime = match c.runtime {
+                        lithium_core::detect::RuntimeKind::Server => "server",
+                        lithium_core::detect::RuntimeKind::Static => "static",
+                    };
+                    println!(
+                        "{label}: {} · {} · {} · {runtime} (confidence {})",
+                        c.language,
+                        framework,
+                        c.package_manager.as_deref().unwrap_or("-"),
+                        c.confidence
+                    );
+                    if let Some(version) = &c.runtime_version {
+                        println!("  runtime version: {version}");
+                    }
+                    for (name, value) in [
+                        ("install", &c.install_command),
+                        ("build", &c.build_command),
+                        ("start", &c.start_command),
+                        ("output", &c.output_directory),
+                    ] {
+                        if let Some(value) = value {
+                            println!("  {name}: {value}");
+                        }
+                    }
+                    if let Some(port) = c.port {
+                        println!("  port: {port}");
+                    }
+                    for warning in &c.warnings {
+                        println!("  warning: {warning}");
+                    }
+                }
+                for note in &detection.notes {
+                    println!("note: {note}");
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        BuildCmd::Plan {
+            path,
+            working_directory,
+            generate,
+            json,
+        } => {
+            if !path.is_dir() {
+                eprintln!("error: {} is not a directory", path.display());
+                return Ok(ExitCode::from(2));
+            }
+            let plan = project::plan(&path, working_directory.as_deref());
+            if json {
+                print_json(&serde_json::json!(plan));
+            } else if generate {
+                if plan.config_error.is_some() {
+                    eprintln!(
+                        "error: {} is invalid; fix it before generating.",
+                        project::CONFIG_FILE
+                    );
+                    return Ok(ExitCode::from(2));
+                }
+                print!("{}", plan.render_toml());
+            } else {
+                for note in &plan.source_notes {
+                    println!("source: {note}");
+                }
+                match &plan.effective {
+                    Some(c) => {
+                        println!("language: {}", c.language);
+                        println!(
+                            "framework: {}",
+                            c.framework.as_deref().unwrap_or("not detected")
+                        );
+                        println!(
+                            "package manager: {}",
+                            c.package_manager.as_deref().unwrap_or("none")
+                        );
+                        if let Some(version) = &c.runtime_version {
+                            println!("runtime version: {version}");
+                        }
+                        println!(
+                            "install: {}",
+                            c.install_command.as_deref().unwrap_or("(none)")
+                        );
+                        println!("build: {}", c.build_command.as_deref().unwrap_or("(none)"));
+                        println!(
+                            "start: {}",
+                            c.start_command.as_deref().unwrap_or("(static output)")
+                        );
+                        if let Some(dir) = &c.output_directory {
+                            println!("output directory: {dir}");
+                        }
+                        if let Some(port) = c.port {
+                            println!("port: {port}");
+                        }
+                        for warning in &c.warnings {
+                            println!("warning: {warning}");
+                        }
+                    }
+                    None => println!(
+                        "No build plan could be produced. Set commands in {}",
+                        project::CONFIG_FILE
+                    ),
+                }
+            }
+            if plan.config_error.is_some() {
+                Ok(ExitCode::from(2))
+            } else {
+                Ok(ExitCode::SUCCESS)
+            }
+        }
     }
 }
 

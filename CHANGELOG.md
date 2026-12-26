@@ -6,6 +6,19 @@ All notable changes to Lithium are documented in this file. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Project detection engine in `lithium-core` (`detect` module) with separate
+  detectors for Node.js, Python, Go, Rust, PHP, Ruby, Java, .NET and static
+  sites. It selects the package manager from lockfiles and reports framework,
+  runtime version, commands, confidence and warnings.
+- Optional `lithium.toml` project configuration (`project` module) with strict
+  validation, discovery, effective build plans and starter file generation.
+- CLI commands `lithium build detect <path>` and `lithium build plan <path>`
+  with `--json`, `--working-directory` and `--generate`.
+- Documentation: `docs/configuration/lithium-toml.md` and
+  `docs/build/detection.md`.
+
 ### Fixed
 
 - Report a cancelled process as cancelled even when it exits immediately after
