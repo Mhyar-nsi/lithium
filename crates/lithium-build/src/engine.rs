@@ -1933,6 +1933,38 @@ mod tests {
     }
 
     #[test]
+    fn started_workers_process_queued_deployments() {
+        let env = TestEnv::new();
+        env.create_native_app("demo", &native_input("sleep 3600"));
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("tokio runtime");
+        runtime.block_on(async {
+            env.engine.start_workers();
+            let deployment = env.engine.enqueue("demo", Trigger::Manual, "test").unwrap();
+            let deadline = std::time::Instant::now() + Duration::from_secs(15);
+            loop {
+                let stored = env.engine.db.get_deployment(&deployment.id).unwrap();
+                if stored.state != DeploymentState::Queued {
+                    assert_eq!(
+                        stored.state,
+                        DeploymentState::Successful,
+                        "{:?}",
+                        stored.error
+                    );
+                    break;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "deployment worker did not process the queued deployment"
+                );
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        });
+    }
+
+    #[test]
     fn native_deployment_succeeds_and_switches_current() {
         let env = TestEnv::new();
         env.create_native_app("demo", &native_input("sleep 3600"));

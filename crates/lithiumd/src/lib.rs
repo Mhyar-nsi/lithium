@@ -211,19 +211,21 @@ fn run_unix(config_path: Option<PathBuf>) -> Result<()> {
     let cli_token = auth::load_or_create_cli_token(&paths)?;
     let ops: SharedOps = Arc::new(lithium_privd::UnixClient::new(config.privd_socket()));
 
-    let engine = DeploymentEngine::from_config(&config, db.clone(), ops.clone());
-    let interrupted = engine.recover_after_restart()?;
+    web::cleanup_expired_sessions(&db);
+
+    let address = config.socket_addr()?;
+    let worker_threads = config.worker_threads;
+    // Build the state once and use its engine everywhere. Creating a second
+    // engine for recovery/workers would leave the engine in AppState (which
+    // API requests enqueue on) without a receiver for its build queue.
+    let state = build_state(config, db.clone(), ops, cli_token)?;
+    let interrupted = state.engine.recover_after_restart()?;
     if interrupted > 0 {
         tracing::warn!(
             interrupted,
             "deployments interrupted by the previous shutdown were marked as failed"
         );
     }
-    web::cleanup_expired_sessions(&db);
-
-    let address = config.socket_addr()?;
-    let worker_threads = config.worker_threads;
-    let state = build_state(config, db.clone(), ops, cli_token)?;
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(worker_threads)
@@ -233,7 +235,7 @@ fn run_unix(config_path: Option<PathBuf>) -> Result<()> {
         .map_err(|e| LithiumError::Internal(format!("cannot start runtime: {e}")))?;
 
     runtime.block_on(async move {
-        engine.start_workers();
+        state.engine.start_workers();
         let listener = tokio::net::TcpListener::bind(address)
             .await
             .map_err(|e| LithiumError::Config(format!("cannot listen on {address}: {e}")))?;
