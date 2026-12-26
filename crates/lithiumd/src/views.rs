@@ -14,7 +14,7 @@ use crate::forms::AppForm;
 pub const CSS: &str = include_str!("../../../web/static/css/app.css");
 pub const JS: &str = include_str!("../../../web/static/js/app.js");
 // Bump the suffix when embedded CSS or JS changes so browsers pick up the new assets.
-const CSS_URL: &str = concat!("/static/css/app.css?v=", env!("CARGO_PKG_VERSION"), "-3");
+const CSS_URL: &str = concat!("/static/css/app.css?v=", env!("CARGO_PKG_VERSION"), "-4");
 const JS_URL: &str = concat!("/static/js/app.js?v=", env!("CARGO_PKG_VERSION"), "-3");
 
 /// Application row with runtime status for list and overview pages.
@@ -1468,6 +1468,21 @@ pub fn deployment_page(row: &DeploymentRow, log_text: &str, csrf: &str) -> Html 
                 pre class="log" data-log-active=(if active { "true" } else { "false" }) data-log-live=(if active { "true" } else { "false" }) data-log-stream={"/deployments/" (dep.id) "/stream"} { (log_text) }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CSS;
+
+    #[test]
+    fn sidebar_close_is_only_shown_in_the_mobile_layout() {
+        assert!(CSS.contains(".icon-btn.sidebar-close { display: none; }"));
+        let mobile = CSS
+            .split("@media (max-width: 900px)")
+            .nth(1)
+            .expect("mobile media query");
+        assert!(mobile.contains(".icon-btn.sidebar-close { display: inline-flex; }"));
     }
 }
 

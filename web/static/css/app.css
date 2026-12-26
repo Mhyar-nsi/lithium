@@ -186,7 +186,7 @@ strong { font-weight: 620; }
   transition: background var(--speed) var(--ease), color var(--speed) var(--ease);
 }
 .sidebar-toggle:hover { background: var(--accent-soft); color: var(--text); }
-.sidebar-close { display: none; }
+.icon-btn.sidebar-close { display: none; }
 .guide-toc a.active { background: var(--accent-soft-2); color: var(--text); }
 .guide-toc a.active .num { background: var(--silver-grad); color: var(--accent-contrast); border-color: transparent; }
 .nav-group { margin-top: 10px; }
@@ -665,7 +665,7 @@ pre.snippet {
   .sidebar-collapsed .user-chip { justify-content: flex-start; padding: 2px 4px; }
   .sidebar-collapsed .footer-actions { flex-direction: row; }
   .sidebar-toggle { display: none; }
-  .sidebar-close { display: inline-flex; }
+  .icon-btn.sidebar-close { display: inline-flex; }
   .guide-layout { grid-template-columns: minmax(0, 1fr); }
   .guide-toc { position: static; display: flex; flex-wrap: wrap; gap: 4px; }
   .guide-toc a { padding: 5px 8px; background: var(--surface-2); border: 1px solid var(--border-subtle); }
