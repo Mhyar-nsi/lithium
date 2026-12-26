@@ -13,8 +13,9 @@ use crate::forms::AppForm;
 
 pub const CSS: &str = include_str!("../../../web/static/css/app.css");
 pub const JS: &str = include_str!("../../../web/static/js/app.js");
-const CSS_URL: &str = concat!("/static/css/app.css?v=", env!("CARGO_PKG_VERSION"));
-const JS_URL: &str = concat!("/static/js/app.js?v=", env!("CARGO_PKG_VERSION"));
+// Bump the suffix when embedded CSS or JS changes so browsers pick up the new assets.
+const CSS_URL: &str = concat!("/static/css/app.css?v=", env!("CARGO_PKG_VERSION"), "-2");
+const JS_URL: &str = concat!("/static/js/app.js?v=", env!("CARGO_PKG_VERSION"), "-2");
 
 /// Application row with runtime status for list and overview pages.
 pub struct AppView {
@@ -132,9 +133,72 @@ fn deployment_badge(state: DeploymentState) -> Html {
     html! { span class={"badge " (class)} { span class="dot" {} (state.label()) } }
 }
 
-fn nav_item(active: &str, key: &str, href: &str, label: &str) -> Html {
+/// Inline SVG icon set (Lucide-style outlines, statically embedded).
+fn icon(name: &str) -> Html {
+    let body = match name {
+        "overview" => {
+            r#"<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>"#
+        }
+        "apps" => {
+            r#"<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5"/><path d="M12 13v8"/>"#
+        }
+        "deployments" => r#"<path d="M5 12h14"/><path d="m13 6 6 6-6 6"/><path d="M5 5v14"/>"#,
+        "servers" => {
+            r#"<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/>"#
+        }
+        "domains" => {
+            r#"<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c3 3.2 3 14.8 0 18c-3-3.2-3-14.8 0-18z"/>"#
+        }
+        "guide" => {
+            r#"<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 19a2 2 0 0 1 2-2h14"/>"#
+        }
+        "settings" => {
+            r#"<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>"#
+        }
+        "logout" => {
+            r#"<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>"#
+        }
+        "theme" => {
+            r#"<circle cx="12" cy="12" r="9"/><path d="M12 3v18"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none"/>"#
+        }
+        "menu" => r#"<path d="M4 6h16M4 12h16M4 18h16"/>"#,
+        "close" => r#"<path d="M6 6l12 12M18 6 6 18"/>"#,
+        "panel" => r#"<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>"#,
+        "cpu" => {
+            r#"<rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/>"#
+        }
+        "memory" => {
+            r#"<rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 7v10M11 7v10M15 7v10"/>"#
+        }
+        "disk" => {
+            r#"<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>"#
+        }
+        "activity" => r#"<path d="M3 12h4l3-8 4 16 3-8h4"/>"#,
+        "check" => r#"<path d="m5 12 5 5L20 6"/>"#,
+        "alert" => r#"<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/>"#,
+        "host" => {
+            r#"<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 8h10M7 12h6"/><circle cx="17" cy="16" r="1"/>"#
+        }
+        "shield" => {
+            r#"<path d="M12 3 4 6v6c0 5 3.4 8 8 9 4.6-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/>"#
+        }
+        "layers" => r#"<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>"#,
+        "clock" => r#"<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>"#,
+        "arrow" => r#"<path d="M5 12h14M13 6l6 6-6 6"/>"#,
+        _ => r#"<circle cx="12" cy="12" r="4"/>"#,
+    };
+    Html::from_already_escaped(format!(
+        r#"<svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">{body}</svg>"#
+    ))
+}
+
+fn nav_item(active: &str, key: &str, href: &str, label: &str, icon_name: &str) -> Html {
     html! {
-        a class={"nav-link" (if active == key { " active" } else { "" })} href=(href) { (label) }
+        a class={"nav-link" (if active == key { " active" } else { "" }
+            )} href=(href) aria-current=[if active == key { Some("page") } else { None }] {
+            (icon(icon_name))
+            span class="nav-text" { (label) }
+        }
     }
 }
 
@@ -145,6 +209,14 @@ fn brand_mark() -> Html {
     Html::from_already_escaped(BRAND_SVG.to_string())
 }
 
+fn theme_button(class: &str) -> Html {
+    html! {
+        button type="button" class=(class) data-theme-toggle data-tip="Theme" {
+            (icon("theme")) span class="nav-text" { "Theme" }
+        }
+    }
+}
+
 fn layout(title: &str, active: &str, user: Option<&User>, csrf: &str, content: Html) -> Html {
     html! {
         (DOCTYPE)
@@ -152,6 +224,7 @@ fn layout(title: &str, active: &str, user: Option<&User>, csrf: &str, content: H
             head {
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width, initial-scale=1";
+                meta name="color-scheme" content="dark light";
                 meta name="csrf-token" content=(csrf);
                 title { (title) " · Lithium" }
                 link rel="stylesheet" href=(CSS_URL);
@@ -161,28 +234,72 @@ fn layout(title: &str, active: &str, user: Option<&User>, csrf: &str, content: H
             body {
                 @if let Some(user) = user {
                     div class="layout" {
-                        nav class="sidebar" {
+                        header class="mobile-bar" {
+                            button type="button" class="icon-btn" data-nav-open aria-controls="sidebar" aria-expanded="false" aria-label="Open navigation" { (icon("menu")) }
                             a class="brand" href="/" { (brand_mark()) span { "Lithium" } }
-                            (nav_item(active, "overview", "/", "Overview"))
-                            (nav_item(active, "applications", "/apps", "Applications"))
-                            (nav_item(active, "deployments", "/deployments", "Deployments"))
-                            (nav_item(active, "servers", "/servers", "Servers"))
-                            (nav_item(active, "domains", "/domains", "Domains"))
-                            (nav_item(active, "guide", "/guide", "Guide"))
-                            (nav_item(active, "settings", "/settings", "Settings"))
+                            button type="button" class="icon-btn" data-theme-toggle aria-label="Switch theme" { (icon("theme")) }
+                        }
+                        div class="backdrop" {}
+                        nav class="sidebar" id="sidebar" aria-label="Main navigation" {
+                            div class="sidebar-head" {
+                                a class="brand" href="/" { (brand_mark()) span class="brand-word" { "Lithium" small { "Control plane" } } }
+                                button type="button" class="sidebar-toggle" data-sidebar-collapse aria-controls="sidebar" aria-expanded="true" aria-label="Collapse sidebar" data-tip="Collapse sidebar" { (icon("panel")) }
+                                button type="button" class="icon-btn sidebar-close" data-nav-close aria-label="Close navigation" { (icon("close")) }
+                            }
+                            div class="nav-group" {
+                                div class="nav-label" { "Workspace" }
+                                (nav_item(active, "overview", "/", "Overview", "overview"))
+                                (nav_item(active, "applications", "/apps", "Applications", "apps"))
+                                (nav_item(active, "deployments", "/deployments", "Deployments", "deployments"))
+                            }
+                            div class="nav-group" {
+                                div class="nav-label" { "Infrastructure" }
+                                (nav_item(active, "servers", "/servers", "Servers", "servers"))
+                                (nav_item(active, "domains", "/domains", "Domains", "domains"))
+                            }
+                            div class="nav-group" {
+                                div class="nav-label" { "Resources" }
+                                (nav_item(active, "guide", "/guide", "Guide", "guide"))
+                                (nav_item(active, "settings", "/settings", "Settings", "settings"))
+                            }
+                            div class="sidebar-spacer" {}
+                            div class="side-status" role="status" {
+                                div class="side-status-row" { span { "Daemon" } span class="badge ok" { span class="dot" {} "Online" } }
+                                div class="side-status-row" { span { "Signed in" } (tip(&user.username)) }
+                            }
                             div class="sidebar-footer" {
-                                div { "Signed in as " strong { (user.username) } }
-                                button type="button" class="btn small" data-theme-toggle {}
-                                form method="post" action="/logout" {
-                                    input type="hidden" name="_csrf" value=(csrf);
-                                    button type="submit" class="btn small" { "Sign out" }
+                                div class="user-chip" {
+                                    div class="avatar" aria-hidden="true" { (user.username.chars().next().unwrap_or('L').to_ascii_uppercase()) }
+                                    div class="user-meta" { strong { (user.username) } span { "Administrator" } }
+                                }
+                                div class="footer-actions" {
+                                    (theme_button("btn small"))
+                                    form method="post" action="/logout" class="inline" {
+                                        input type="hidden" name="_csrf" value=(csrf);
+                                        button type="submit" class="btn small" { (icon("logout")) "Sign out" }
+                                    }
                                 }
                             }
                         }
-                        main class="main" { (content) }
+                        main class="main" id="main" { div class="main-inner" { (content) } }
                     }
                 } @else {
-                    main class="auth-shell" { div class="auth-card card" { (content) } }
+                    div class="auth-shell" {
+                        aside class="auth-brand" aria-hidden="true" {
+                            div class="brand" { (brand_mark()) span class="brand-word" { "Lithium" small { "Control plane" } } }
+                            div class="auth-pitch" {
+                                h2 { "Lightweight infrastructure, engineered for control." }
+                                p { "Deploy, isolate and operate applications on your own Linux server from one compact control plane." }
+                                div class="auth-points" {
+                                    div class="auth-point" { (icon("layers")) "Native, static and container deployments" }
+                                    div class="auth-point" { (icon("shield")) "Isolated runtimes with enforced limits" }
+                                    div class="auth-point" { (icon("activity")) "Live deployment logs and instant rollback" }
+                                }
+                            }
+                            div class="auth-foot" { "SELF-HOSTED " span { "·" } " RUST " span { "·" } " SQLITE OR POSTGRESQL" }
+                        }
+                        main class="auth-form" { div class="auth-card card auth-panel" { (content) } }
+                    }
                 }
             }
         }
@@ -197,6 +314,7 @@ pub fn render_page(title: &str, active: &str, user: &User, csrf: &str, content: 
 pub fn setup_page(error: Option<&str>) -> Html {
     let content = html! {
         div class="brand" { (brand_mark()) span { "Lithium" } }
+        h1 { "Initial setup" }
         p class="lead" { "Create the administrator account for this server." }
         @if let Some(error) = error {
             div class="notice danger" role="alert" { (error) }
@@ -215,9 +333,9 @@ pub fn setup_page(error: Option<&str>) -> Html {
                 label for="password_confirm" { "Confirm password" }
                 input id="password_confirm" name="password_confirm" type="password" required minlength="12" maxlength="128" autocomplete="new-password";
             }
-            button type="submit" class="btn primary" style="width:100%" { "Create administrator" }
+            button type="submit" class="btn primary block" { "Create administrator" }
         }
-        p class="small muted" style="margin-top:12px" {
+        p class="auth-note" {
             "This page is available only until the first administrator exists."
         }
     };
@@ -227,6 +345,7 @@ pub fn setup_page(error: Option<&str>) -> Html {
 pub fn login_page(error: Option<&str>) -> Html {
     let content = html! {
         div class="brand" { (brand_mark()) span { "Lithium" } }
+        h1 { "Sign in" }
         p class="lead" { "Sign in to the management dashboard." }
         @if let Some(error) = error {
             div class="notice danger" role="alert" { (error) }
@@ -240,8 +359,9 @@ pub fn login_page(error: Option<&str>) -> Html {
                 label for="password" { "Password" }
                 input id="password" name="password" type="password" required autocomplete="current-password";
             }
-            button type="submit" class="btn primary" style="width:100%" { "Sign in" }
+            button type="submit" class="btn primary block" { (icon("arrow")) "Sign in" }
         }
+        p class="auth-note" { "Access is limited to the administrator account configured on this server." }
     };
     layout("Sign in", "", None, "", content)
 }
@@ -297,15 +417,22 @@ pub fn overview_page(
         .count();
     let memory_used = snapshot.memory_used_kb.map(|kb| kb / 1024);
     let memory_total = snapshot.total_memory_kb.map(|kb| kb / 1024);
-    let memory_pct = match (memory_used, memory_total) {
+    let memory_ratio = match (memory_used, memory_total) {
         (Some(used), Some(total)) if total > 0 => {
-            format!(
-                "{:.1}% of {} MiB",
-                used as f64 * 100.0 / total as f64,
-                total
-            )
+            Some((used as f64 * 100.0 / total as f64).clamp(0.0, 100.0))
+        }
+        _ => None,
+    };
+    let memory_pct = match (memory_ratio, memory_used, memory_total) {
+        (Some(ratio), Some(used), Some(total)) => {
+            format!("{ratio:.1}% of {total} MiB ({used} MiB used)")
         }
         _ => "Unavailable".to_string(),
+    };
+    let memory_meter = match memory_ratio {
+        Some(r) if r >= 90.0 => "meter danger",
+        Some(r) if r >= 75.0 => "meter warn",
+        _ => "meter",
     };
     let helper_label = format!("Privileged helper: {privd_status}");
     let content = html! {
@@ -319,55 +446,61 @@ pub fn overview_page(
             }
         }
         div class="grid cols-4" {
-            div class="card" {
-                div class="card-title" { "Hostname" }
+            div class="card stat-card" {
+                div class="stat-head" { div class="card-title" { "Hostname" } span class="stat-icon" { (icon("host")) } }
                 div class="stat mono" style="font-size:15px" { (snapshot.hostname.as_deref().unwrap_or("Unavailable")) }
                 div class="stat-note" { (snapshot.arch) " · " (snapshot.cgroup.map(|c| c.label()).unwrap_or("cgroups unavailable")) }
+                div class="stat-note" { (snapshot.os.as_deref().unwrap_or("Unavailable")) " · " (snapshot.kernel.as_deref().unwrap_or("kernel unavailable")) }
             }
-            div class="card" {
-                div class="card-title" { "Operating system" }
-                div class="stat" style="font-size:15px" { (snapshot.os.as_deref().unwrap_or("Unavailable")) }
-                div class="stat-note" { "Kernel: " (snapshot.kernel.as_deref().unwrap_or("unavailable")) }
-            }
-            div class="card" {
-                div class="card-title" { "CPU" }
-                div class="stat" { (snapshot.cpu_count) " " span class="muted" style="font-size:12px;font-weight:500" { "cores" } }
+            div class="card stat-card" {
+                div class="stat-head" { div class="card-title" { "CPU" } span class="stat-icon" { (icon("cpu")) } }
+                div class="stat" { (snapshot.cpu_count) " " small { "cores" } }
                 div class="stat-note" {
                     @if let Some(load) = snapshot.load_average {
-                        "Load: " (format!("{:.2} {:.2} {:.2}", load[0], load[1], load[2]))
+                        "Load average " (format!("{:.2} {:.2} {:.2}", load[0], load[1], load[2]))
                     } @else { "Load average unavailable" }
                 }
             }
-            div class="card" {
-                div class="card-title" { "Memory" }
+            div class="card stat-card" {
+                div class="stat-head" { div class="card-title" { "Memory" } span class="stat-icon" { (icon("memory")) } }
                 div class="stat" { (memory_used.map(|m| format!("{m} MiB")).unwrap_or_else(|| "Unavailable".into())) }
+                @if let Some(ratio) = memory_ratio {
+                    div class=(memory_meter) role="meter" aria-label="Memory utilization" aria-valuemin="0" aria-valuemax="100" aria-valuenow=(format!("{ratio:.0}")) {
+                        span style=(format!("width:{ratio:.1}%")) {}
+                    }
+                }
                 div class="stat-note" { (memory_pct) }
             }
-        }
-        div class="grid cols-4" style="margin-top:12px" {
-            div class="card" {
-                div class="card-title" { "Data filesystem free" }
+            div class="card stat-card" {
+                div class="stat-head" { div class="card-title" { "Data filesystem free" } span class="stat-icon" { (icon("disk")) } }
                 div class="stat" { (data_dir_free_mb.map(fmt_mb).unwrap_or_else(|| "Unavailable".into())) }
                 div class="stat-note" { "Checked on demand" }
             }
-            div class="card" {
-                div class="card-title" { "Running applications" }
+        }
+        div class="grid cols-4" style="margin-top:14px" {
+            div class="card stat-card" {
+                div class="stat-head" { div class="card-title" { "Running applications" } span class="stat-icon" { (icon("activity")) } }
                 div class="stat" { (running) }
                 div class="stat-note" { "of " (apps.len()) " managed" }
             }
-            div class="card" {
-                div class="card-title" { "Failed applications" }
+            div class="card stat-card" {
+                div class="stat-head" { div class="card-title" { "Failed applications" } span class="stat-icon" { (icon("alert")) } }
                 div class="stat" { (failed) }
                 div class="stat-note" { "Runtime or deployment failure" }
             }
-            div class="card" {
-                div class="card-title" { "Platform services" }
-                div class="stat-note" style="margin-top:4px" {
-                    span class={"badge " (if privd_status.starts_with("ok") { "ok" } else { "warn" })} { (tip(&helper_label)) }
+            div class="card stat-card" {
+                div class="stat-head" { div class="card-title" { "Privileged helper" } span class="stat-icon" { (icon("shield")) } }
+                div style="margin-top:4px" {
+                    span class={"badge " (if privd_status.starts_with("ok") { "ok" } else { "warn" })} { span class="dot" {} (tip(&helper_label)) }
                 }
-                div class="stat-note" style="margin-top:6px" {
-                    span class={"badge " (if caddy_enabled { "ok" } else { "" })} { "Caddy: " (if caddy_enabled { "enabled" } else { "disabled" }) }
+                div class="stat-note" { "Required for deployments and service control" }
+            }
+            div class="card stat-card" {
+                div class="stat-head" { div class="card-title" { "Caddy integration" } span class="stat-icon" { (icon("domains")) } }
+                div style="margin-top:4px" {
+                    span class={"badge " (if caddy_enabled { "ok" } else { "" })} { span class="dot" {} (if caddy_enabled { "Enabled" } else { "Disabled" }) }
                 }
+                div class="stat-note" { "Reverse proxy and automatic HTTPS" }
             }
         }
         div class="section" {
@@ -942,19 +1075,25 @@ fn app_logs_tab(_view: &AppView, data: &AppDetailData) -> Html {
                 @if let Some(id) = &data.log_stream_id {
                     div class="btn-row" {
                         a class="btn small" href={"/deployments/" (id)} { "Open deployment" }
-                        a class="btn small" href={"/deployments/" (id) "/logs/download"} { "Download" }
+                        a class="btn small" href={"/deployments/" (id) "/logs/download"} { "Download log" }
                     }
                 }
             }
             @if data.log_text.is_empty() {
-                div class="muted" { "No deployment logs yet." }
+                div class="empty" { span class="empty-icon" { (icon("deployments")) } "No deployment logs yet." }
             } @else {
-                pre class="log" data-log-active=(if data.log_active { "true" } else { "false" })
-                    data-log-live=(if data.log_active { "true" } else { "false" })
-                    data-log-stream=(data.log_stream_id.as_ref().map(|id| format!("/deployments/{id}/stream")).unwrap_or_default()) { (data.log_text) }
-            }
-            @if data.log_active {
-                p class="small muted" style="margin-top:8px" { "Live log streaming is active. The stream closes when the deployment finishes." }
+                div class="log-shell" {
+                    div class="log-head" {
+                        span class="log-title" { span class="log-dots" { i {} i {} i {} } "deployment.log" }
+                        span class="log-tools" {
+                            span class="log-live" data-log-status role="status" { span class="dot" {} span data-log-status-text { "Loading" } }
+                            label class="log-toggle" { input type="checkbox" data-log-autoscroll checked; "Follow output" }
+                        }
+                    }
+                    pre class="log" data-log-active=(if data.log_active { "true" } else { "false" })
+                        data-log-live=(if data.log_active { "true" } else { "false" })
+                        data-log-stream=(data.log_stream_id.as_ref().map(|id| format!("/deployments/{id}/stream")).unwrap_or_default()) { (data.log_text) }
+                }
             }
         }
         div class="card section" {
@@ -1318,7 +1457,16 @@ pub fn deployment_page(row: &DeploymentRow, log_text: &str, csrf: &str) -> Html 
                 h2 { "Deployment log" }
                 @if active { span class="badge info" data-refresh-seconds="5" { "Live · state refreshes automatically" } }
             }
-            pre class="log" data-log-active=(if active { "true" } else { "false" }) data-log-live=(if active { "true" } else { "false" }) data-log-stream={"/deployments/" (dep.id) "/stream"} { (log_text) }
+            div class="log-shell" {
+                div class="log-head" {
+                    span class="log-title" { span class="log-dots" { i {} i {} i {} } "deployment.log" }
+                    span class="log-tools" {
+                        span class="log-live" data-log-status role="status" { span class="dot" {} span data-log-status-text { "Loading" } }
+                        label class="log-toggle" { input type="checkbox" data-log-autoscroll checked; "Follow output" }
+                    }
+                }
+                pre class="log" data-log-active=(if active { "true" } else { "false" }) data-log-live=(if active { "true" } else { "false" }) data-log-stream={"/deployments/" (dep.id) "/stream"} { (log_text) }
+            }
         }
     }
 }
