@@ -218,7 +218,7 @@ impl UnixClient {
 impl PrivilegedOps for UnixClient {
     fn ping(&self) -> PrivResult<String> {
         match self.request(protocol::Operation::Ping)? {
-            protocol::OperationResult::Message(msg) => Ok(msg),
+            protocol::OperationResult::Message { message } => Ok(message),
             other => Err(unexpected(other)),
         }
     }

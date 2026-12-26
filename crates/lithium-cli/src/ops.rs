@@ -1110,6 +1110,29 @@ pub fn uninstall(config_arg: Option<&PathBuf>, purge: bool, yes: bool) -> Result
     Ok(ExitCode::SUCCESS)
 }
 
+#[cfg(test)]
+mod unit_file_tests {
+    use super::*;
+
+    #[test]
+    fn lithiumd_unit_uses_valid_protect_control_groups() {
+        assert!(UNIT_LITHIUMD
+            .lines()
+            .any(|line| line.trim() == "ProtectControlGroups=yes"));
+        assert!(!UNIT_LITHIUMD.contains("ProtectControlGroups=read-only"));
+    }
+
+    #[test]
+    fn privileged_socket_is_group_accessible() {
+        assert!(UNIT_PRIVD_SOCKET
+            .lines()
+            .any(|line| line.trim() == "SocketGroup=lithium"));
+        assert!(UNIT_PRIVD_SOCKET
+            .lines()
+            .any(|line| line.trim() == "SocketMode=0660"));
+    }
+}
+
 #[cfg(not(unix))]
 pub fn uninstall(_config_arg: Option<&PathBuf>, _purge: bool, _yes: bool) -> Result<ExitCode> {
     Err(LithiumError::Config(

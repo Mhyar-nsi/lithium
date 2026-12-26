@@ -46,7 +46,9 @@ pub enum Operation {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum OperationResult {
     Empty,
-    Message(String),
+    // Internally tagged enums cannot serialize a newtype variant that contains a
+    // string; use a struct variant so a successful Ping response is representable.
+    Message { message: String },
     UnitStatus(UnitStatus),
 }
 
@@ -197,5 +199,32 @@ mod tests {
             resp.into_result(),
             Err(PrivError::Unauthorized(_))
         ));
+    }
+
+    #[test]
+    fn message_success_response_roundtrips_as_json() {
+        let resp = Response::ok(
+            "req-1",
+            OperationResult::Message {
+                message: "lithium-privd test".into(),
+            },
+        );
+        let bytes = serde_json::to_vec(&resp).expect("success response must serialize");
+        let decoded: Response = serde_json::from_slice(&bytes).expect("response must parse");
+        assert!(decoded.ok);
+        match decoded.result {
+            Some(OperationResult::Message { message }) => {
+                assert_eq!(message, "lithium-privd test");
+            }
+            other => panic!("unexpected result: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn empty_success_response_roundtrips_as_json() {
+        let resp = Response::ok("req-2", OperationResult::Empty);
+        let bytes = serde_json::to_vec(&resp).expect("success response must serialize");
+        let decoded: Response = serde_json::from_slice(&bytes).expect("response must parse");
+        assert!(matches!(decoded.result, Some(OperationResult::Empty)));
     }
 }

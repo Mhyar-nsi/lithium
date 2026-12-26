@@ -2,6 +2,7 @@
 
 use std::io::Write;
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+use std::os::unix::io::{FromRawFd, RawFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -85,6 +86,50 @@ pub fn run(config: ServerConfig) -> Result<(), String> {
     if !is_root() {
         return Err("lithium-privd must run as root".into());
     }
+    let listener = match activated_listener() {
+        Some(listener) => listener,
+        None => bind_socket(&config)?,
+    };
+    serve(listener, config)
+}
+
+/// Use the listening socket passed by systemd socket activation, if present.
+///
+/// Systemd creates the socket with the ownership and mode from
+/// `lithium-privd.socket` (root:lithium, 0660) and passes it as fd 3. Binding a
+/// second socket at the same path would replace those permissions and leave
+/// systemd's already-queued connections unanswered.
+fn activated_listener() -> Option<UnixListener> {
+    let fd = listen_fd_from_env(
+        std::env::var("LISTEN_PID").ok().as_deref(),
+        std::env::var("LISTEN_FDS").ok().as_deref(),
+        std::process::id(),
+    )?;
+    // SAFETY: when LISTEN_FDS is 1 and LISTEN_PID names this process, systemd
+    // has placed its listening socket in fd 3 and transferred ownership to us.
+    Some(listener_from_fd(fd))
+}
+
+fn listener_from_fd(fd: RawFd) -> UnixListener {
+    // SAFETY: the caller transfers ownership of a valid listening socket fd.
+    unsafe { UnixListener::from_raw_fd(fd) }
+}
+
+fn listen_fd_from_env(
+    listen_pid: Option<&str>,
+    listen_fds: Option<&str>,
+    pid: u32,
+) -> Option<RawFd> {
+    let listen_pid = listen_pid?.trim().parse::<u32>().ok()?;
+    let listen_fds = listen_fds?.trim().parse::<u32>().ok()?;
+    if listen_pid == pid && listen_fds == 1 {
+        Some(3)
+    } else {
+        None
+    }
+}
+
+fn bind_socket(config: &ServerConfig) -> Result<UnixListener, String> {
     if let Some(parent) = config.socket.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("cannot create socket directory {}: {e}", parent.display()))?;
@@ -107,7 +152,10 @@ pub fn run(config: ServerConfig) -> Result<(), String> {
         .map_err(|e| format!("cannot bind {}: {e}", config.socket.display()))?;
     std::fs::set_permissions(&config.socket, std::fs::Permissions::from_mode(0o660))
         .map_err(|e| format!("cannot set socket permissions: {e}"))?;
+    Ok(listener)
+}
 
+fn serve(listener: UnixListener, config: ServerConfig) -> Result<(), String> {
     let config = Arc::new(config);
     let active = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming() {
@@ -171,7 +219,9 @@ fn handle_connection(mut stream: UnixStream, config: &ServerConfig) {
             Err(err) => Response::error(&request.id, &err),
         }
     };
-    let _ = send(&mut stream, &response);
+    if let Err(err) = send(&mut stream, &response) {
+        eprintln!("lithium-privd: failed to send response: {err}");
+    }
 }
 
 fn send(stream: &mut UnixStream, response: &Response) -> PrivResult<()> {
@@ -186,10 +236,9 @@ fn authorized(peer_uid: u32, config: &ServerConfig) -> bool {
 
 fn dispatch(operation: Operation) -> PrivResult<OperationResult> {
     match operation {
-        Operation::Ping => Ok(OperationResult::Message(format!(
-            "lithium-privd {}",
-            env!("CARGO_PKG_VERSION")
-        ))),
+        Operation::Ping => Ok(OperationResult::Message {
+            message: format!("lithium-privd {}", env!("CARGO_PKG_VERSION")),
+        }),
         Operation::PrepareApp { app_id } => {
             prepare_app(&app_id)?;
             Ok(OperationResult::Empty)
@@ -644,4 +693,68 @@ fn peer_uid(stream: &UnixStream) -> PrivResult<u32> {
 fn is_root() -> bool {
     // SAFETY: geteuid has no preconditions and cannot fail.
     unsafe { libc::geteuid() == 0 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::{self, Operation, OperationResult, Request, Response};
+
+    #[test]
+    fn uses_systemd_activation_socket_only_when_it_matches_this_process() {
+        assert_eq!(listen_fd_from_env(Some("42"), Some("1"), 42), Some(3));
+        assert_eq!(listen_fd_from_env(Some("42"), Some("1"), 41), None);
+        assert_eq!(listen_fd_from_env(Some("42"), Some("0"), 42), None);
+        assert_eq!(listen_fd_from_env(Some("42"), Some("2"), 42), None);
+        assert_eq!(listen_fd_from_env(None, Some("1"), 42), None);
+        assert_eq!(listen_fd_from_env(Some("x"), Some("1"), 42), None);
+    }
+
+    #[test]
+    fn adopted_listener_accepts_connections() {
+        use std::os::unix::io::IntoRawFd;
+        let path = std::env::temp_dir().join(format!(
+            "lithium-privd-test-{}-{}.sock",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.subsec_nanos())
+                .unwrap_or(0)
+        ));
+        let original = UnixListener::bind(&path).expect("bind temp listener");
+        let adopted = listener_from_fd(original.into_raw_fd());
+        let _client = UnixStream::connect(&path).expect("connect to temp listener");
+        let accepted = adopted.accept().expect("adopted listener must accept");
+        drop(accepted);
+        drop(adopted);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn ping_returns_a_valid_framed_response() {
+        let (mut client, server) = UnixStream::pair().expect("socket pair");
+        let config = ServerConfig {
+            socket: PathBuf::from("/nonexistent/privd.sock"),
+            allowed_uid: Some(unsafe { libc::geteuid() }),
+        };
+        let handle = std::thread::spawn(move || handle_connection(server, &config));
+        let request = Request {
+            version: crate::PROTOCOL_VERSION,
+            id: "test-ping".into(),
+            operation: Operation::Ping,
+        };
+        let payload = serde_json::to_vec(&request).unwrap();
+        protocol::write_frame(&mut client, &payload).unwrap();
+        let response_bytes = protocol::read_frame(&mut client).expect("helper must reply");
+        let response: Response = serde_json::from_slice(&response_bytes).unwrap();
+        assert!(response.ok, "ping response must succeed");
+        assert_eq!(response.id, "test-ping");
+        match response.result {
+            Some(OperationResult::Message { message }) => {
+                assert!(message.starts_with("lithium-privd "));
+            }
+            other => panic!("unexpected ping result: {other:?}"),
+        }
+        handle.join().unwrap();
+    }
 }
