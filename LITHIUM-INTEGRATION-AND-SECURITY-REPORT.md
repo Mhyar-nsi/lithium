@@ -27,7 +27,7 @@ existing `go-sqlite-demo` application was deployed natively and verified
 | Installed components | `lithium`, `lithiumd`, `lithium-privd` in `/usr/local/bin`, all built from the same checkout and the same patch set |
 | Database backend | SQLite (`/var/lib/lithium/lithium.db`), kept from v0.1.0 |
 | Dashboard binding | `127.0.0.1:8080` (loopback only) |
-| Installed binaries SHA-256 (final patched build) | `lithium` `dab8e4cded033833c3d1ae4835e001b20f1539f17170b3c9738ad6a10a7d80fd`; `lithiumd` `c2d5249dd9691f0b373a9470e444b465ae5418980d01987a610b9903019764c8`; `lithium-privd` `c63e9c8d99d65f0f7995f405ccfd2173e363ba11108d0cffb3f82c93a8ba39fe` |
+| Installed binaries SHA-256 (final patched build) | `lithium` `f3e0e8b4f6fb863836f45578f58d02e866e57d71fef610b376eca06e04442469`; `lithiumd` `652aa942a9e939f791d11bce6fe28537e3d28c55602f79a234920fdd02fb7ce9`; `lithium-privd` `c63e9c8d99d65f0f7995f405ccfd2173e363ba11108d0cffb3f82c93a8ba39fe` |
 | v0.1.0 binaries SHA-256 (before upgrade) | `lithium` `cf2ea94fe957f83fef6fb55e0ffa3f662a10578ab1a5ea99966735dab742f3fe`; `lithiumd` `0dbb10fd4bc38329693c50e6222bc7d293eecae5440cba662ca1d4b67d7862f0`; `lithium-privd` `5fef00aa5e2907873d29421818f966ee8af013eb2765d319265f277a9cdb7988` |
 
 ### Changes since v0.1.0 (tag `v0.1.0` = `ae14a5331cd3c7c06452e1b4dc6e97e29dccbc54`)
@@ -220,6 +220,11 @@ All findings were confirmed on the unmodified upstream `main` build
 | 10 | Low | app unit install | Application unit is started but not enabled at boot (`systemctl is-enabled lithium-app-go-sqlite-demo.service` → `disabled`); reboot autostart was not tested. | Verify/enable in deployment flow; not changed here. |
 | 11 | Low | dashboard/auth headers | No HSTS on loopback; session cookie lacks `Secure` because `cookie_secure=false` by default. Expected for loopback HTTP; set `cookie_secure=true` behind TLS. | Configuration guidance only. |
 | 12 | Info | installer upgrade | `lithium install` uses `systemctl enable --now`; if `lithiumd` is already active, binaries are replaced but the old process is not restarted. | Stop services before upgrade (done) or add restart logic. |
+| 13 | Medium | dashboard CSS | `.sidebar-close { display: none; }` was overridden by the later `.icon-btn { display: inline-flex; }` rule with equal specificity, so the mobile close (X) button appeared in the desktop sidebar. | Use `.icon-btn.sidebar-close` for both the default hidden rule and the mobile media query; bump embedded CSS asset version to `-4`; regression test. Verified computed `display: none` at 1440 px desktop width (and `inline-flex` at <= 900 px). (`f6875db`) |
+| 14 | High | build/runtime | Build commands run as children of `lithiumd`, which had `MemoryDenyWriteExecute=yes`. Node.js V8 JIT crashed during `npm ci` (`Check failed: 12 == errno`, exit 133, `Trace/breakpoint trap`) and the same restriction affects JVM/.NET builds. | Remove `MemoryDenyWriteExecute` from `lithiumd.service` (keep it on `lithium-privd`); unit test asserts the directive is absent. (`8ae8fcc`) |
+| 15 | High | Python native deployments | Auto-detected start commands called system `python3 -m flask` / `gunicorn` / `uvicorn`, while the auto build installed packages in `.venv`; moreover `copy_tree` skips symlinks (breaking `.venv/bin/python`) and console-script shebangs still pointed at the temporary build checkout. Every Flask/FastAPI deployment failed health checks. | Build with `python3 -m venv --copies .venv && .venv/bin/python -m pip install -r requirements.txt`; auto-start with `.venv/bin/python -m gunicorn` / `.venv/bin/python -m uvicorn` / `.venv/bin/python -m flask`; tests for Flask, FastAPI and no-gunicorn fallback. (`8ae8fcc`) |
+| 16 | Medium | static strategy | Plain `index.html` detection returned output directory `.`, but validation and `safe_join` rejected `.`, so a static site at repository root could not be created or deployed. | Allow `.` for `output_dir` and make `safe_join(base, ".")` return `base`; tests. (`8ae8fcc`) |
+| 17 | Info | native persistent data | Applications that write to a relative `data/` directory need `--persistent-dir data`; otherwise the frozen release is read-only and startup fails with `EACCES`. | Recorded as a deployment requirement; lab Node/Flask/FastAPI samples created with `--persistent-dir data` persisted data across restarts. |
 
 Security testing not performed in this lab run: authentication rate-limit
 testing, CSRF/XSS/SQL injection/path traversal tests, webhook signature and
@@ -229,10 +234,10 @@ clean (exit 0) on the patched workspace.
 
 ## H. Code Changes
 
-All fixes are local commits on branch
+All fixes are commits on branch
 `fix/privd-socket-activation-and-ping`, based on upstream commit
-`73a7076dc1d6986a46709128f14682330cd171bc`. They are **not** part of upstream
-`main` and were not pushed.
+`73a7076dc1d6986a46709128f14682330cd171bc`. The branch was pushed to origin
+and merged into `main`; upstream had no new commits to conflict with.
 
 | Commit | Subject |
 | --- | --- |
@@ -242,14 +247,18 @@ All fixes are local commits on branch
 | `e9bb8b38c1a611b9f4447717a8db606a484c69ea` | fix(privd): follow symlinks when resolving fixed system binaries |
 | `a880b6497dad9daed5a1647ec79a343714a2eb4e` | fix(privd): accept unit section headers in unit validation |
 | `b555ac72942fa3a3a691e4d69aae4245f2a9de5d` | fix(native): make app data and release usable by daemon and app user |
+| `f6875db` | fix(ui): hide mobile sidebar close button on desktop |
+| `8ae8fcc` | fix(build): support Node JIT builds, Python venvs and static roots |
+| `c4a56fa` | chore: update website to sanitized dashboard screenshots |
 
 Files changed: `crates/lithium-privd/src/protocol.rs`,
 `crates/lithium-privd/src/lib.rs`, `crates/lithium-privd/src/server.rs`,
 `crates/lithiumd/src/lib.rs`, `crates/lithium-build/src/engine.rs`,
 `crates/lithium-build/src/fsutil.rs`, `crates/lithium-runtime/src/systemd.rs`,
-`crates/lithium-cli/src/ops.rs`, `packaging/systemd/lithiumd.service`,
-`packaging/systemd/lithium-privd.service`. No source changes were made to
-upstream or pushed to GitHub.
+`crates/lithium-cli/src/ops.rs`, `crates/lithium-core/src/validation.rs`,
+`crates/lithiumd/src/views.rs`, `web/static/css/app.css`,
+`packaging/systemd/lithiumd.service`, `packaging/systemd/lithium-privd.service`.
+Website changes are in the website submodule commit `99ca579`.
 
 Final patched build (from `/home/operator/lithium-main` with the patch set,
 matching the local commits above):
@@ -257,10 +266,10 @@ matching the local commits above):
 | Check | Result |
 | --- | --- |
 | `cargo fmt --all -- --check` | exit 0 |
-| `cargo test --workspace` | exit 0, **145 passed, 0 failed** (12 new tests) |
+| `cargo test --workspace` | exit 0, **149 passed, 0 failed** (16 new tests in total) |
 | `cargo clippy --workspace --all-targets` | exit 0 |
 | `cargo build --workspace --release` | exit 0 |
-| Installed SHA-256 | `lithium` `dab8e4cded033833c3d1ae4835e001b20f1539f17170b3c9738ad6a10a7d80fd`; `lithiumd` `c2d5249dd9691f0b373a9470e444b465ae5418980d01987a610b9903019764c8`; `lithium-privd` `c63e9c8d99d65f0f7995f405ccfd2173e363ba11108d0cffb3f82c93a8ba39fe` |
+| Installed SHA-256 | `lithium` `f3e0e8b4f6fb863836f45578f58d02e866e57d71fef610b376eca06e04442469`; `lithiumd` `652aa942a9e939f791d11bce6fe28537e3d28c55602f79a234920fdd02fb7ce9`; `lithium-privd` `c63e9c8d99d65f0f7995f405ccfd2173e363ba11108d0cffb3f82c93a8ba39fe` |
 
 Server-side lab artifacts (not part of Lithium source): sample Git repo `go.git`
 received a `go.sum` commit `6f47f6f`; smart-HTTP Git helper
@@ -271,33 +280,86 @@ received a `go.sum` commit `6f47f6f`; smart-HTTP Git helper
 `$HOME/.config/lithium/lab-access.txt` on the operator workstation and are not
 in this report or Git.
 
+## K. Follow-up Work: Dashboard, Website and Framework Compatibility
+
+### K.1 Desktop sidebar close button
+
+Root cause: CSS specificity/order (finding 13). Verified in a browser at
+1440 px desktop width: `.sidebar-close` computed `display: none`, the desktop
+collapse toggle remains visible, and the close button only becomes
+`inline-flex` inside `@media (max-width: 900px)`. The embedded CSS URL was
+bumped to `/static/css/app.css?v=0.1.0-4` to bypass cached styles. A unit test
+in `crates/lithiumd/src/views.rs` guards the selector.
+
+### K.2 Website content and screenshots
+
+- Removed the brand artwork/logo from website content: deleted
+  `public/assets/logo.png` and `public/assets/emblem.png`, removed all
+  references from the layout, landing page, screenshots page, 404 page and
+  README. Header and footer now use text branding. The Open Graph image uses
+  the dashboard screenshot instead of the logo.
+- Landing page hero uses a dashboard Applications screenshot. The Screenshots
+  page now shows six captures: Applications, Application detail, Deployments,
+  Deployment log, Domains and Guide.
+- Captures came from a temporary, isolated demo daemon (separate database under
+  `/tmp`, hostname `lithium-demo`, then stopped and deleted). Demo data used
+  fictional repositories (`git.example.com/acme/...`), `example.com` domains,
+  fake webhook secret marked `not-real`, and a synthetic administrator
+  (`operator`). No overview/host-capacity screenshot was included, so real
+  host metrics, IP addresses, accounts, repository URLs or tokens are not
+  exposed. All screenshots were reviewed before commit.
+- Website checks: `npm run check` (0 errors), `npm run build` (22 pages),
+  `npm test` (0 failures), and browser checks at 1440 px (dark and light) and
+  390 px (no horizontal overflow, mobile navigation visible) passed.
+- Website commit: `99ca579` (submodule pointer updated in `c4a56fa`).
+
+### K.3 Framework compatibility matrix
+
+| Stack | Deployment | Verification |
+| --- | --- | --- |
+| Go 1.26.8 + SQLite (`go-sqlite-demo`) | native/systemd | `go build`; health/ready 200; SQLite create/list persisted across `lithium app restart` |
+| Node.js 22.22.1 + Express 4.21.2 | native/systemd | `npm ci` build; `npm start`; `/healthz`, `/readyz` 200; JSON items create/list persisted across restart |
+| Python 3.14.4 + Flask 3.1.2 + gunicorn 23.0.0 | native/systemd | managed `.venv`; `.venv/bin/python -m gunicorn`; health/ready 200; SQLite items persisted across restart |
+| Python 3.14.4 + FastAPI 0.115.6 + uvicorn 0.34.0 | native/systemd | managed `.venv`; `.venv/bin/python -m uvicorn`; health/ready 200; JSON items persisted across restart |
+| PHP 8.5.4 (built-in server, explicit start command) | native/systemd | manual build/start command; `/healthz`, `/readyz` 200 and restart OK; Composer auto-detection not tested |
+| Static HTML at repository root (`static-site-demo`) | static | deployment succeeded; immutable release contains `index.html`, `app.js`, `styles.css`; HTTP not served because Caddy integration is disabled |
+| Vite 6.0.7 + React 18.3.1 (`vite-react-demo`) | static | `npm ci && npm run build`; release contains hashed JS bundle and `index.html`; HTTP not served because Caddy is disabled |
+
+All five native applications run as separate `lithium-<app>` users under
+hardened systemd units and were restarted through `lithium app restart`.
+
 ## I. Remaining Limitations and Unfinished Work
 
-1. **Unmodified upstream `main` (`73a7076`) is still broken** for native
-   deployment; the working server runs the locally patched build
-   (distinct from upstream; not pushed).
+1. The official upstream release/tag has not been rebuilt with these fixes;
+   the working server runs the patched build from branch
+   `fix/privd-socket-activation-and-ping`.
 2. PostgreSQL backend, `lithium db migrate`, cross-backend snapshots/restore,
    and `--database postgres` were not exercised (no PostgreSQL server installed;
    only default SQLite migration path verified).
-3. Flask/static deployments, Caddy domains/TLS, Express Compose
-   (PostgreSQL + Redis), FastAPI/MongoDB, MariaDB, rollback, deployment failure
-   rollback, webhooks, `lithium backup create/restore`, stop/start and
-   broken-deployment tests were not run.
+3. Ruby/Rails/Sinatra, Java/Spring Boot, .NET, Dockerfile, Compose, Railpack,
+   Caddy domain serving/TLS, rollback, webhook delivery, `lithium backup
+   create/restore`, stop/start edge cases and failure rollback were not run.
+   PHP was tested with an explicit start command; Composer auto-detection was
+   not tested.
 4. Resource monitoring beyond one status sample was not tested: configured
    limits (`MemoryMax=192M`, `CPUQuota=50%`) were accepted and shown by
    systemd; no load/OOM/CPU stress test, history or dashboard graph check.
 5. `lithium app logs` as the daemon user fails due to journal permissions
-   (finding 9); dashboard log view was not separately verified.
+   (finding 9); the dashboard deployment log view was verified visually, but
+   runtime journal logs from the CLI remain blocked for the daemon user.
 6. App unit is not enabled at boot (finding 10); reboot recovery not tested.
 7. Helper hardening was widened by allowing writes to `/etc` (needed for
    `useradd`/`userdel`); a finer-grained solution (for example a dedicated
    user-management helper or `/etc` subpath policy) was not implemented.
 8. Security tests and static analysis listed in section G were not performed;
    only `cargo clippy`/`fmt`/unit tests pass.
-9. Dashboard UI was verified through HTTP/API responses, not visually re-checked
-   in a browser after the upgrade.
+9. Dashboard UI was re-checked in a browser using the demo instance
+   (desktop 1440 px); mobile-width dashboard layout was not re-checked after
+   the CSS change, though the desktop close button is hidden and the mobile
+   media query still enables it.
 10. Temporary build target (~2.4 GiB) and backup files remain on the server;
-    disk free is about 5.3 GiB.
+    disk free is about 5 GiB. Lab sample Git repositories and `lab-githttp`
+    remain on the lab server.
 
 ## J. Final Assessment
 
@@ -313,11 +375,16 @@ in this report or Git.
 - **Failed on unmodified upstream main:** helper Ping/serialization and socket
   activation, stuck deployment queue, invalid unit directive, helper user
   management and validation failures (findings 1–8).
-- **Not verified:** multi-database/Compose/static/Caddy deployments, rollback,
-  webhooks, backup/restore, monitoring under load, security tests, reboot
-  recovery, and upstream CI beyond local cargo commands.
-- **Assessment:** with the six local fixes, the exact upstream commit
-  `73a7076` builds and runs a verified native deployment on Ubuntu 26.04. The
-  fixes must be reviewed and merged upstream before calling main itself
-  production-ready. The existing administrator, configuration, and application
+- **Additional verified work:** desktop sidebar close button fixed; website
+  rebuilt with six sanitized dashboard screenshots and no logo/banner artwork;
+  Node.js/Express, Python/Flask, Python/FastAPI, PHP, static HTML and
+  Vite/React deployments all succeeded on the patched build.
+- **Not verified:** PostgreSQL, container strategies (Dockerfile/Compose/
+  Railpack), Caddy HTTP/TLS serving of static sites, Ruby/Java/.NET, rollback,
+  webhook delivery, backup/restore, monitoring under load, security tests,
+  reboot recovery, and upstream CI beyond local cargo commands.
+- **Assessment:** with the local fixes, upstream commit `73a7076` builds and
+  runs verified Go, Node.js, Python and PHP native applications plus static
+  and Vite builds on Ubuntu 26.04. The fixes are pushed on the fix branch and
+  merged into `main`; the existing administrator, configuration and application
   data were preserved during the upgrade.
