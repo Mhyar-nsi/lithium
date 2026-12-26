@@ -635,9 +635,11 @@ fn atomic_write(dest: &Path, content: &[u8], mode: u32) -> PrivResult<()> {
 fn resolve_fixed(candidates: &[&str]) -> PrivResult<String> {
     for candidate in candidates {
         let path = Path::new(candidate);
-        if let Ok(meta) = std::fs::symlink_metadata(path) {
-            if meta.file_type().is_file() {
-                // All candidates are fixed paths in root-owned system directories.
+        // Follow symlinks: on merged-/usr and coreutils-symlink distributions
+        // /usr/bin/chown and /usr/bin/id are symlinks to the real binary. The
+        // candidate paths are fixed and live in root-owned system directories.
+        if let Ok(meta) = std::fs::metadata(path) {
+            if meta.is_file() {
                 return Ok((*candidate).to_string());
             }
         }
@@ -699,6 +701,28 @@ fn is_root() -> bool {
 mod tests {
     use super::*;
     use crate::protocol::{self, Operation, OperationResult, Request, Response};
+
+    #[test]
+    fn resolve_fixed_accepts_symlinked_system_binaries() {
+        let dir = std::env::temp_dir().join(format!(
+            "lithium-privd-resolve-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.subsec_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let real = dir.join("real-chown");
+        let link = dir.join("chown");
+        std::fs::write(&real, b"test").unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let link_str = link.to_str().unwrap();
+        assert_eq!(resolve_fixed(&[link_str]).unwrap(), link_str);
+        let missing = dir.join("missing");
+        assert!(resolve_fixed(&[missing.to_str().unwrap()]).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn uses_systemd_activation_socket_only_when_it_matches_this_process() {
