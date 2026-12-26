@@ -1133,6 +1133,11 @@ mod unit_file_tests {
     }
 
     #[test]
+    fn daemon_unit_allows_jit_build_processes() {
+        assert!(!UNIT_LITHIUMD.contains("MemoryDenyWriteExecute=yes"));
+    }
+
+    #[test]
     fn privileged_helper_unit_can_manage_system_users() {
         let writable = UNIT_PRIVD
             .lines()

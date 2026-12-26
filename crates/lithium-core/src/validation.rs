@@ -110,7 +110,8 @@ pub fn validate_application_input(input: &ApplicationInput) -> Result<()> {
     }
     validate_relative_path("base_dir", &input.build.base_dir, true)?;
     if let Some(dir) = &input.build.output_dir {
-        validate_relative_path("output_dir", dir, false)?;
+        // Static sites may be served straight from the repository root.
+        validate_relative_path("output_dir", dir, true)?;
     }
     if let Some(path) = &input.build.dockerfile {
         validate_relative_path("dockerfile", path, false)?;
@@ -643,6 +644,19 @@ mod tests {
             ..Default::default()
         };
         assert!(validate_application_input(&input).is_ok());
+        let mut static_site = ApplicationInput {
+            name: "Site".into(),
+            build_strategy: BuildStrategy::Static,
+            ..Default::default()
+        };
+        static_site.build.output_dir = Some(".".into());
+        assert!(
+            validate_application_input(&static_site).is_ok(),
+            "static sites served from the repository root must be valid"
+        );
+        input.build.output_dir = Some("../escape".into());
+        assert!(validate_application_input(&input).is_err());
+        input.build.output_dir = None;
         input.build.base_dir = "../escape".into();
         assert!(validate_application_input(&input).is_err());
     }

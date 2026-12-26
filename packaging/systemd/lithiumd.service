@@ -23,7 +23,8 @@ ProtectKernelModules=yes
 ProtectControlGroups=yes
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 LockPersonality=yes
-MemoryDenyWriteExecute=yes
+# Build commands run as children of this daemon. JIT runtimes (Node.js, JVM,
+# .NET) need writable executable memory, so do not set MemoryDenyWriteExecute here.
 SystemCallArchitectures=native
 UMask=0027
 

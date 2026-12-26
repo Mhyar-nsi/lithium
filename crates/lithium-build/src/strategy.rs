@@ -48,7 +48,12 @@ pub fn plan_deployment(
                     }
                 }
                 if start_command.is_none() {
-                    if let Some(cmd) = detect_start_command(dir) {
+                    // The automatic Python build creates a project virtualenv in
+                    // `.venv`; detect start commands must call its binaries instead
+                    // of the system interpreter or a globally installed server.
+                    let venv =
+                        app.build.build_command.is_none() && dir.join("requirements.txt").is_file();
+                    if let Some(cmd) = detect_start_command(dir, venv) {
                         start_command = Some(cmd);
                     }
                 }
@@ -210,9 +215,12 @@ fn detect_build_command(dir: &Path) -> Option<DetectedBuild> {
         });
     }
     if dir.join("requirements.txt").is_file() {
+        // `--copies` keeps the interpreter as a real file in the release:
+        // release copies skip symlinks, and console-script shebangs still
+        // point at the temporary build checkout.
         return Some(DetectedBuild {
             kind: "Python",
-            build: "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt".into(),
+            build: "python3 -m venv --copies .venv && .venv/bin/python -m pip install -r requirements.txt".into(),
         });
     }
     if dir.join("composer.json").is_file() {
@@ -224,7 +232,7 @@ fn detect_build_command(dir: &Path) -> Option<DetectedBuild> {
     None
 }
 
-fn detect_start_command(dir: &Path) -> Option<String> {
+fn detect_start_command(dir: &Path, python_venv: bool) -> Option<String> {
     if dir.join("package.json").is_file() {
         if let Some(start) = std::fs::read_to_string(dir.join("package.json"))
             .ok()
@@ -254,13 +262,88 @@ fn detect_start_command(dir: &Path) -> Option<String> {
         }
     }
     if dir.join("manage.py").is_file() {
-        return Some("python3 manage.py runserver 0.0.0.0:${PORT:-8000}".into());
+        return Some(format!(
+            "{} manage.py runserver 0.0.0.0:${{PORT:-8000}}",
+            python_interpreter(python_venv)
+        ));
+    }
+    // Python web frameworks need the dependencies installed by the build. The
+    // automatic requirements.txt build puts them in `.venv`, so never fall back
+    // to the system interpreter for projects that get a managed virtualenv.
+    let python = python_interpreter(python_venv);
+    let sources = python_manifest_text(dir);
+    let module = python_module(dir);
+    if let Some(module) = module.as_deref() {
+        if (sources.contains("fastapi") || sources.contains("starlette"))
+            && sources.contains("uvicorn")
+        {
+            // Run through the interpreter so no copied console-script shebang
+            // points back at the temporary build directory.
+            let uvicorn = if python_venv {
+                ".venv/bin/python -m uvicorn"
+            } else {
+                "uvicorn"
+            };
+            return Some(format!(
+                "{uvicorn} {module}:app --host 0.0.0.0 --port ${{PORT:-8000}}"
+            ));
+        }
+        if sources.contains("flask") {
+            if sources.contains("gunicorn") {
+                let gunicorn = if python_venv {
+                    ".venv/bin/python -m gunicorn"
+                } else {
+                    "gunicorn"
+                };
+                return Some(format!(
+                    "{gunicorn} {module}:app --bind 0.0.0.0:${{PORT:-8000}}"
+                ));
+            }
+            return Some(format!(
+                "{python} -m flask --app {module} run --host 0.0.0.0 --port ${{PORT:-8000}}"
+            ));
+        }
     }
     if dir.join("app.py").is_file() {
-        return Some("python3 -m flask --app app run --host 0.0.0.0 --port ${PORT:-8000}".into());
+        return Some(format!("{python} app.py"));
     }
     if dir.join("main.py").is_file() {
-        return Some("python3 main.py".into());
+        return Some(format!("{python} main.py"));
+    }
+    None
+}
+
+fn python_interpreter(venv: bool) -> &'static str {
+    if venv {
+        ".venv/bin/python"
+    } else {
+        "python3"
+    }
+}
+
+fn python_manifest_text(dir: &Path) -> String {
+    let mut sources = String::new();
+    for name in ["requirements.txt", "pyproject.toml", "Pipfile"] {
+        if let Ok(text) = std::fs::read_to_string(dir.join(name)) {
+            sources.push_str(&text.to_lowercase());
+            sources.push('\n');
+        }
+    }
+    sources
+}
+
+fn python_module(dir: &Path) -> Option<String> {
+    for name in [
+        "main.py",
+        "app.py",
+        "application.py",
+        "server.py",
+        "wsgi.py",
+        "asgi.py",
+    ] {
+        if dir.join(name).is_file() {
+            return Some(name.trim_end_matches(".py").to_string());
+        }
     }
     None
 }
@@ -375,6 +458,62 @@ mod tests {
             Some("npm install && npm run build")
         );
         assert_eq!(plan.output_dir.as_deref(), Some("dist"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn detects_python_flask_and_fastapi_in_managed_venv() {
+        let flask_dir = std::env::temp_dir().join(format!("lithium-plan-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&flask_dir).unwrap();
+        std::fs::write(
+            flask_dir.join("requirements.txt"),
+            "flask==3.1.2\ngunicorn==23.0.0\n",
+        )
+        .unwrap();
+        std::fs::write(flask_dir.join("app.py"), "app = None\n").unwrap();
+        let app = app(BuildStrategy::Native, RuntimeKind::Systemd);
+        let plan = plan_deployment(&app, Some(&flask_dir), "dep1").unwrap();
+        assert_eq!(
+            plan.build_command.as_deref(),
+            Some(
+                "python3 -m venv --copies .venv && .venv/bin/python -m pip install -r requirements.txt"
+            )
+        );
+        assert_eq!(
+            plan.start_command.as_deref(),
+            Some(".venv/bin/python -m gunicorn app:app --bind 0.0.0.0:${PORT:-8000}")
+        );
+        let _ = std::fs::remove_dir_all(&flask_dir);
+
+        let fastapi_dir =
+            std::env::temp_dir().join(format!("lithium-plan-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&fastapi_dir).unwrap();
+        std::fs::write(
+            fastapi_dir.join("requirements.txt"),
+            "fastapi==0.115.6\nuvicorn==0.34.0\n",
+        )
+        .unwrap();
+        std::fs::write(fastapi_dir.join("main.py"), "app = None\n").unwrap();
+        let plan = plan_deployment(&app, Some(&fastapi_dir), "dep1").unwrap();
+        assert_eq!(
+            plan.start_command.as_deref(),
+            Some(".venv/bin/python -m uvicorn main:app --host 0.0.0.0 --port ${PORT:-8000}")
+        );
+        let _ = std::fs::remove_dir_all(&fastapi_dir);
+    }
+
+    #[test]
+    fn python_start_command_defaults_to_project_venv_without_gunicorn() {
+        let dir = std::env::temp_dir().join(format!("lithium-plan-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("requirements.txt"), "flask==3.1.2\n").unwrap();
+        std::fs::write(dir.join("app.py"), "app = None\n").unwrap();
+        let app = app(BuildStrategy::Native, RuntimeKind::Systemd);
+        let plan = plan_deployment(&app, Some(&dir), "dep1").unwrap();
+        assert_eq!(
+            plan.start_command.as_deref(),
+            Some(".venv/bin/python -m flask --app app run --host 0.0.0.0 --port ${PORT:-8000}")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

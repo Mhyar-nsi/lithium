@@ -241,6 +241,9 @@ pub fn safe_join(base: &Path, relative: &str) -> Result<PathBuf> {
     if relative.is_empty() || relative.starts_with('/') || relative.contains('\\') {
         return Err(LithiumError::Invalid("invalid relative path".into()));
     }
+    if relative == "." {
+        return Ok(base.to_path_buf());
+    }
     let mut out = base.to_path_buf();
     for component in relative.split('/') {
         if component.is_empty() || component == "." || component == ".." {
@@ -319,6 +322,7 @@ mod tests {
     fn safe_join_rejects_escape() {
         let base = Path::new("/var/lib/lithium/apps/demo/data");
         assert_eq!(safe_join(base, "uploads").unwrap(), base.join("uploads"));
+        assert_eq!(safe_join(base, ".").unwrap(), base);
         assert!(safe_join(base, "../etc").is_err());
         assert!(safe_join(base, "/etc").is_err());
     }
