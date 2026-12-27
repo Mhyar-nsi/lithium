@@ -367,6 +367,20 @@ impl PostgresDb {
         })
     }
 
+    /// Remove one delivery claim, used when queueing the deployment fails so a
+    /// provider redelivery is not discarded as a duplicate.
+    pub fn remove_webhook_delivery(&self, app_id: &str, delivery_id: &str) -> Result<()> {
+        self.with_conn(|client| {
+            client
+                .execute(
+                    "DELETE FROM webhook_deliveries WHERE app_id = $1 AND delivery_id = $2",
+                    &[&app_id, &delivery_id],
+                )
+                .map_err(pg_err)?;
+            Ok(())
+        })
+    }
+
     /// Delete webhook delivery records older than the given time.
     pub fn prune_webhook_deliveries(&self, older_than: DateTime<Utc>) -> Result<usize> {
         let cutoff = dt_to_text(older_than);

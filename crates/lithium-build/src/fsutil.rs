@@ -134,7 +134,11 @@ pub fn freeze_tree(root: &Path) -> Vec<String> {
                     // release directory and must stay executable for the
                     // application user.
                     let mode = meta.permissions().mode();
-                    let frozen = if mode & 0o111 != 0 { 0o555 } else { 0o444 };
+                    // Group-readable only: native releases are owned by the
+                    // application's own group and must not be readable by other
+                    // applications or local users. Static releases stay readable
+                    // by the Caddy group (lithium).
+                    let frozen = if mode & 0o111 != 0 { 0o550 } else { 0o440 };
                     if let Err(e) =
                         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(frozen))
                     {
@@ -144,7 +148,7 @@ pub fn freeze_tree(root: &Path) -> Vec<String> {
             }
         }
         for dir in dirs.into_iter().rev() {
-            if let Err(e) = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)) {
+            if let Err(e) = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o550)) {
                 warnings.push(format!("cannot restrict {}: {e}", dir.display()));
             }
         }
@@ -312,8 +316,10 @@ mod tests {
         assert!(warnings.is_empty(), "{warnings:?}");
         let bin_mode = std::fs::metadata(&binary).unwrap().permissions().mode() & 0o777;
         let data_mode = std::fs::metadata(&data).unwrap().permissions().mode() & 0o777;
-        assert_eq!(bin_mode, 0o555);
-        assert_eq!(data_mode, 0o444);
+        let dir_mode = std::fs::metadata(&root).unwrap().permissions().mode() & 0o777;
+        assert_eq!(bin_mode, 0o550);
+        assert_eq!(data_mode, 0o440);
+        assert_eq!(dir_mode, 0o550);
         thaw_tree(&root);
         let _ = std::fs::remove_dir_all(&root);
     }

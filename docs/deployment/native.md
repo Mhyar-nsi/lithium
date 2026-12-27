@@ -53,13 +53,32 @@ become active and treats that as success.
    `/var/lib/lithium/apps/<id>/releases/<deployment-id>/`, link persistent
    directories, freeze the tree read-only.
 4. Write environment files through the privileged helper, render and install
-   the hardened unit, reload systemd, start the unit and wait for health.
+   the hardened unit, reload systemd, start the unit and wait for health. If
+   the unit is already running during a redeploy or rollback, Lithium restarts
+   it so the new release is actually active before the health check runs.
 5. Switch the `current` symlink only after the health check passes, then
    reload Caddy if enabled.
 
 If the process exits, the health check fails, or startup times out, Lithium
 records the failure and restores the previous release and unit configuration.
-Manual rollback creates a new deployment record with trigger `rollback`.
+A failed release can hit systemd's start limit; the privileged helper clears
+failed unit state (`systemctl reset-failed`) before starting or restarting so
+recovery and rollback succeed. Manual rollback creates a new deployment record
+with trigger `rollback`.
+
+## Users and directory permissions
+
+Each application runs as `lithium-<app>` with its own group. Shared parents
+`/var/lib/lithium` and `/var/lib/lithium/apps` are traverse-only (`0711`), and
+each application directory is `0710 lithium:lithium-<app>`. `lithium install`
+and `/usr/lib/tmpfiles.d/lithium.conf` use the same modes so upgrades and
+reboots keep native applications able to reach their own releases. Other
+applications' directories, the control-plane database, `/run/lithium` and
+`/etc/lithium` stay inaccessible to application users. Units do not receive
+the `lithium` group.
+
+How native applications connect to databases and other services is described
+in [Application databases and services](application-services.md).
 
 ## Unit hardening
 

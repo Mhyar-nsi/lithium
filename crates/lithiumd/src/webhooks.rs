@@ -242,12 +242,16 @@ pub async fn receive(
             )
         }
         Err(LithiumError::Conflict(message)) if message.contains("already in progress") => {
+            // Do not consume the delivery id: a later provider redelivery must
+            // be able to trigger a deployment once the active one finishes.
+            let _ = state.db.remove_webhook_delivery(&app_id, &delivery);
             json_response(
                 StatusCode::ACCEPTED,
                 json!({ "status": "already_deploying", "message": message }),
             )
         }
         Err(error) => {
+            let _ = state.db.remove_webhook_delivery(&app_id, &delivery);
             tracing::warn!(app = %app_id, %error, "webhook deployment could not be queued");
             json_response(
                 StatusCode::SERVICE_UNAVAILABLE,

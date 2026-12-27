@@ -1,0 +1,17 @@
+{
+  "name": "lithium-acceptance-service-matrix",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Integration fixture: verifies MySQL, MongoDB, Redis, RabbitMQ, NATS and MinIO from one Compose project",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "amqplib": "0.10.5",
+    "ioredis": "5.4.2",
+    "minio": "8.0.2",
+    "mongodb": "6.12.0",
+    "mysql2": "3.11.5",
+    "nats": "2.29.3"
+  }
+}

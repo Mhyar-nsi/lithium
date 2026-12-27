@@ -50,11 +50,20 @@ impl LoginLimiter {
             return;
         };
         let now = Instant::now();
+        // Bound memory use against login floods with many distinct usernames:
+        // prune expired keys first, then ignore new keys beyond the cap.
+        if !map.contains_key(key) && map.len() >= 2048 {
+            map.retain(|_, v| v.iter().any(|t| now.duration_since(*t) < self.window));
+            if map.len() >= 2048 {
+                return;
+            }
+        }
         let entry = map.entry(key.to_string()).or_default();
         entry.retain(|t| now.duration_since(*t) < self.window);
         entry.push(now);
-        if map.len() > 1024 {
-            map.retain(|_, v| v.iter().any(|t| now.duration_since(*t) < self.window));
+        if entry.len() > 32 {
+            let excess = entry.len() - 32;
+            entry.drain(..excess);
         }
     }
 

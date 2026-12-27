@@ -101,10 +101,16 @@ impl CaddyManager {
             &self.config.admin_url,
         );
         self.validate(&content)?;
-        self.ops
-            .write_caddy_config(&content)
-            .map_err(|e| LithiumError::Privileged(e.to_string()))?;
+        let previous = std::fs::read_to_string(&self.config.config_path).ok();
+        // Apply the new configuration in memory before changing the file on
+        // disk. A failed reload therefore leaves disk and runtime consistent.
         self.reload(&content)?;
+        if let Err(error) = self.ops.write_caddy_config(&content) {
+            if let Some(old) = previous.as_deref() {
+                let _ = self.reload(old);
+            }
+            return Err(LithiumError::Privileged(error.to_string()));
+        }
         Ok(ProxyApplyResult {
             reloaded: true,
             message: format!(
@@ -150,12 +156,31 @@ impl CaddyManager {
         match self.admin_load(content) {
             Ok(()) => Ok(()),
             Err(api_error) => {
-                // Fall back to the CLI reload if the binary is available.
+                // Fall back to the CLI reload using a temporary copy of the
+                // content, never the stale managed file on disk.
+                let temp = self.run_dir.join(format!(
+                    "caddy-reload-{}-{}.Caddyfile",
+                    std::process::id(),
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_nanos())
+                        .unwrap_or(0)
+                ));
+                if let Err(e) = std::fs::create_dir_all(&self.run_dir)
+                    .and_then(|_| std::fs::write(&temp, content))
+                {
+                    return Err(LithiumError::Runtime(format!(
+                        "Caddy reload failed: admin API: {api_error}; cannot write temporary config: {e}"
+                    )));
+                }
+                let address = admin_address_string(&self.config.admin_url);
                 let output = std::process::Command::new(&self.config.caddy_path)
                     .args(["reload", "--config"])
-                    .arg(&self.config.config_path)
-                    .args(["--adapter", "caddyfile", "--force"])
+                    .arg(&temp)
+                    .args(["--adapter", "caddyfile", "--force", "--address"])
+                    .arg(&address)
                     .output();
+                let _ = std::fs::remove_file(&temp);
                 match output {
                     Ok(output) if output.status.success() => Ok(()),
                     Ok(output) => Err(LithiumError::Runtime(format!(
@@ -171,14 +196,8 @@ impl CaddyManager {
     }
 
     fn admin_load(&self, content: &str) -> std::result::Result<(), String> {
-        let address = self
-            .config
-            .admin_url
-            .trim_start_matches("http://")
-            .trim_end_matches('/');
-        let addr: SocketAddr = address
-            .parse()
-            .map_err(|_| format!("invalid admin address '{address}'"))?;
+        let address = admin_address_string(&self.config.admin_url);
+        let addr = parse_admin_address(&self.config.admin_url)?;
         let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(5))
             .map_err(|e| format!("cannot connect to Caddy admin API: {e}"))?;
         let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
@@ -210,6 +229,56 @@ impl CaddyManager {
             Err(format!("admin API returned {code}: {}", sanitize(&body)))
         }
     }
+}
+
+/// Strip scheme and trailing slash from the configured Caddy admin URL.
+fn admin_address_string(admin_url: &str) -> String {
+    admin_url
+        .trim()
+        .trim_start_matches("http://")
+        .trim_start_matches("https://")
+        .trim_end_matches('/')
+        .to_string()
+}
+
+/// Parse `host:port` admin URLs including `localhost` and bracketed IPv6.
+fn parse_admin_address(admin_url: &str) -> std::result::Result<SocketAddr, String> {
+    if admin_url
+        .trim()
+        .to_ascii_lowercase()
+        .starts_with("https://")
+    {
+        return Err("Caddy admin API must use plain HTTP on loopback".into());
+    }
+    let address = admin_address_string(admin_url);
+    if let Ok(addr) = address.parse::<SocketAddr>() {
+        return Ok(addr);
+    }
+    let (host, port) = address
+        .rsplit_once(':')
+        .ok_or_else(|| format!("invalid admin address '{address}'"))?;
+    if host.is_empty() || host.contains('/') {
+        return Err(format!("invalid admin address '{address}'"));
+    }
+    let port: u16 = port
+        .parse()
+        .map_err(|_| format!("invalid admin port in '{address}'"))?;
+    if host.eq_ignore_ascii_case("localhost") || host.eq_ignore_ascii_case("[::1]") {
+        let loopback_host = if host.starts_with('[') {
+            "::1"
+        } else {
+            "127.0.0.1"
+        };
+        return format!("{loopback_host}:{port}")
+            .parse()
+            .map_err(|_| format!("invalid admin address '{address}'"));
+    }
+    use std::net::ToSocketAddrs;
+    (host.trim_matches(['[', ']']), port)
+        .to_socket_addrs()
+        .ok()
+        .and_then(|mut addrs| addrs.next())
+        .ok_or_else(|| format!("cannot resolve admin address '{address}'"))
 }
 
 fn sanitize(text: &str) -> String {
@@ -283,6 +352,24 @@ mod tests {
         let manager = CaddyManager::new(CaddyConfig::default(), ops, PathBuf::from("/tmp"));
         assert!(!manager.enabled());
         assert!(manager.apply(&[]).is_err());
+    }
+
+    #[test]
+    fn parses_admin_addresses_with_localhost_and_ipv6() {
+        assert_eq!(
+            parse_admin_address("http://localhost:2019/").unwrap(),
+            "127.0.0.1:2019".parse::<SocketAddr>().unwrap()
+        );
+        assert_eq!(
+            parse_admin_address("http://[::1]:2019").unwrap(),
+            "[::1]:2019".parse::<SocketAddr>().unwrap()
+        );
+        assert_eq!(
+            parse_admin_address("http://127.0.0.1:2020").unwrap(),
+            "127.0.0.1:2020".parse::<SocketAddr>().unwrap()
+        );
+        assert!(parse_admin_address("https://127.0.0.1:2019").is_err());
+        assert!(parse_admin_address("not-an-address").is_err());
     }
 
     #[test]

@@ -12,6 +12,12 @@ configured runtime).
   `docker-compose.yml` or `docker-compose.yaml` at the repository root (or in
   `base_dir`).
 - The Compose CLI plugin must be available to the `lithium` service user.
+- When using the Docker runtime, the `lithium` service user needs access to
+  the Docker daemon (for example membership in the `docker` group, followed by
+  `systemctl restart lithiumd`). Verify as that user:
+  `runuser -u lithium -- docker info`. With Podman, check the user's rootless
+  Podman configuration. Lithium never exposes the engine socket to
+  applications.
 
 ## Supported Compose subset
 
@@ -33,7 +39,9 @@ errors instead of silently dropping them.
 1. Clone the repository and copy the Compose project into an immutable release
    directory under `<data>/apps/<id>/releases/<deployment-id>`.
 2. Validate the Compose file, then run `compose up -d --build` with the project
-   name `lithium-<app-id>` and build/runtime environment variables.
+   name `lithium-<app-id>` and build/runtime environment variables. `--build`
+   is always passed so local `build:` services are rebuilt on every deployment
+   instead of reusing a stale image.
 3. Wait until services reach a running state (bounded by the startup timeout).
 4. Run the optional application health check (`health.http_path` or
    `health.tcp_port`), then reload Caddy if enabled.
@@ -52,3 +60,12 @@ Notes:
 - `build_command` is rejected for the Compose strategy.
 - `start_command` and the native resource-limit fields are not applied to
   Compose services; declare limits in the Compose file (`deploy.resources`).
+- Compose files can use `${VAR}` interpolation with runtime application
+  environment variables. The integration fixtures use
+  `0.0.0.0:${APP_PORT:-4100}:3000` to make the published port configurable.
+- Build context files are checked out read-only for app users. In Dockerfiles
+  that switch to a non-root user, copy with `--chown` or make files readable
+  (for example `COPY --chown=node:node ...` and `chmod -R a+rX /app`).
+- How applications connect to databases, queues and object storage is
+  described in [Application databases and services](application-services.md).
+  Verified fixtures are in `tests/fixtures/integration/`.

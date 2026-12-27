@@ -18,8 +18,8 @@ Lithium is a Rust workspace with seven crates:
                      +--------+---------+
                               |
         /etc/systemd/system/lithium-app-*.service
-        /etc/lithium/apps/*.env, /etc/lithium/caddy/Caddyfile
-        /var/lib/lithium/apps/<id>/{releases,data,config}
+        /etc/lithium/caddy/Caddyfile
+        /var/lib/lithium/apps/<id>/{releases,data,config/environment}
 ```
 
 ## Crates

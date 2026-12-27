@@ -45,7 +45,7 @@ Options:
 ## Runtime details
 
 - Image tag: `lithium-<app-id>:<deployment-id>`.
-- Container name: `lithium-<app-id>`.
+- Container name: `lithium-app-<app-id>`.
 - Restart policy maps from `restart_policy` (`on-failure`, `always`, `never`).
 - Resource limits map to `--memory`, `--memory-reservation` (when
   `memory_high_mb` is set), `--cpus` and `--pids-limit`.

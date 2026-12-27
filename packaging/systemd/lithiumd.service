@@ -8,6 +8,9 @@ Wants=network-online.target lithium-privd.socket
 Type=simple
 User=lithium
 Group=lithium
+# Allow the daemon to read application logs from the system journal since it
+# runs as a service user without an interactive login session.
+SupplementaryGroups=systemd-journal
 ExecStart=/usr/local/bin/lithiumd --config /etc/lithium/config.toml
 Restart=on-failure
 RestartSec=2

@@ -50,7 +50,9 @@ Every response includes:
 - Secret environment variables (`is_secret`) are never returned by the API or
   rendered in HTML. API responses return `value: null` for them.
 - Runtime environment files are written through `lithium-privd` with restricted
-  mode and ownership (`root:lithium-<app>` in `/etc/lithium/apps`).
+  ownership: `/var/lib/lithium/apps/<id>/config/environment` is mode `0600`
+  `lithium:lithium` inside a `0700` `config/` directory. systemd reads it for
+  the unit, and the application user cannot read the file directly.
 - Webhook secrets are generated randomly per application and can be rotated;
   rotation invalidates the old secret immediately.
 - Configuration `secrets/` directory is created with owner-only permissions.
@@ -86,6 +88,11 @@ Every response includes:
   persistent data volumes. Resource limits (`MemoryHigh`, `MemoryMax` with
   `MemorySwapMax=0` on cgroup v2, `CPUQuota`, `CPUWeight`, `TasksMax`) are
   emitted only when configured.
+- Shared data parents `/var/lib/lithium` and `/var/lib/lithium/apps` are
+  traverse-only (`0711`). Each application directory is `0710
+  lithium:lithium-<app>` so one app user cannot list or read another app's
+  directory, the control-plane database (`0640 lithium:lithium`), `/run/lithium`
+  or `/etc/lithium`. Units do not receive the `lithium` group.
 - Container strategies use rootless Podman or Docker; the daemon never exposes
   the container engine socket to applications.
 

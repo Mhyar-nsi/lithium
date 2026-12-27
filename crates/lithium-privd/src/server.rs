@@ -310,7 +310,8 @@ fn prepare_app(app_id: &str) -> PrivResult<()> {
             ],
         )?;
     }
-    let app_dir = Path::new(DATA_ROOT).join("apps").join(app_id);
+    let apps_root = Path::new(DATA_ROOT).join("apps");
+    let app_dir = apps_root.join(app_id);
     ensure_safe_dir_chain(&app_dir)?;
     for sub in ["releases", "data", "config"] {
         ensure_safe_dir_chain(&app_dir.join(sub))?;
@@ -318,21 +319,52 @@ fn prepare_app(app_id: &str) -> PrivResult<()> {
     ensure_safe_dir_chain(&Path::new(ETC_ROOT).join("apps"))?;
     let config_dir = app_dir.join("config");
     let data_dir = app_dir.join("data");
-    // The control-plane daemon runs as lithium and writes the environment
-    // files in config/ during every deployment, so keep config/ owned by the
-    // control-plane user. Application data/ is owned by the control-plane user
-    // and writable by the application group; the application unit also gets
-    // the lithium group as a supplementary group so it can traverse
-    // /var/lib/lithium and its app directory.
+    let releases_dir = app_dir.join("releases");
+    // Shared parents are traversable but not listable by application users.
+    // The control-plane database and helper runtime directory remain in group
+    // lithium only, so application users cannot read them.
+    run_fixed(CHOWN_CANDIDATES, &["lithium:lithium", DATA_ROOT])?;
+    run_fixed(CHMOD_CANDIDATES, &["0711", DATA_ROOT])?;
+    run_fixed(
+        CHOWN_CANDIDATES,
+        &["lithium:lithium", path_str(&apps_root)?],
+    )?;
+    run_fixed(CHMOD_CANDIDATES, &["0711", path_str(&apps_root)?])?;
+    // Each application directory is owned by the control plane and its own
+    // group: the app user gets execute-only traversal, never access to another
+    // application's release or data directories.
+    run_fixed(
+        CHOWN_CANDIDATES,
+        &[&format!("lithium:{user}"), path_str(&app_dir)?],
+    )?;
+    run_fixed(CHMOD_CANDIDATES, &["0710", path_str(&app_dir)?])?;
     run_fixed(
         CHOWN_CANDIDATES,
         &["-R", "lithium:lithium", path_str(&config_dir)?],
     )?;
     run_fixed(
+        CHMOD_CANDIDATES,
+        &["-R", "u+rwX,go-rwx", path_str(&config_dir)?],
+    )?;
+    // Release trees are readable by the application's own group only. The
+    // setgid bit on releases/ makes new releases inherit the application group.
+    run_fixed(
+        CHOWN_CANDIDATES,
+        &["-R", &format!("lithium:{user}"), path_str(&releases_dir)?],
+    )?;
+    run_fixed(
+        CHMOD_CANDIDATES,
+        &["-R", "g+rX,o-rwx", path_str(&releases_dir)?],
+    )?;
+    run_fixed(CHMOD_CANDIDATES, &["2750", path_str(&releases_dir)?])?;
+    run_fixed(
         CHOWN_CANDIDATES,
         &["-R", &format!("lithium:{user}"), path_str(&data_dir)?],
     )?;
-    run_fixed(CHMOD_CANDIDATES, &["-R", "g+rwX", path_str(&data_dir)?])?;
+    run_fixed(
+        CHMOD_CANDIDATES,
+        &["-R", "g+rwX,o-rwx", path_str(&data_dir)?],
+    )?;
     Ok(())
 }
 
@@ -361,56 +393,272 @@ fn validate_unit_content(app_id: &str, content: &str) -> PrivResult<()> {
     if content.contains('\0') {
         return Err(PrivError::Invalid("unit content contains NUL bytes".into()));
     }
-    let expected_description = format!("Description=lithium-app-{app_id}.service");
-    if !content
-        .lines()
-        .any(|line| line.trim() == expected_description)
-    {
-        return Err(PrivError::Invalid(
-            "unit content does not belong to the requested application".into(),
-        ));
-    }
-    // Unit files are installed to a fixed path. Reject directives that would
-    // execute arbitrary host programs before systemd, or that reference paths
-    // outside the application namespace.
+    let unit_name = unit_name(app_id);
+    let app_user = app_user(app_id);
+    let expected_description = format!("Description={unit_name}");
+    let app_root = format!("{DATA_ROOT}/apps/{app_id}/");
+    let expected_env = format!("-{app_root}config/environment");
+    let expected_env_required = format!("{app_root}config/environment");
+    // Strict allowlist: the helper must never install arbitrary systemd
+    // directives for a caller that only holds the daemon uid. This prevents
+    // EnvironmentFile=/etc/shadow, LoadCredential, SupplementaryGroups=docker
+    // and similar privilege boundaries from being reached through the helper.
+    const ALLOWED_KEYS: &[&str] = &[
+        "Description",
+        "After",
+        "Wants",
+        "StartLimitIntervalSec",
+        "StartLimitBurst",
+        "Type",
+        "User",
+        "Group",
+        "WorkingDirectory",
+        "EnvironmentFile",
+        "Environment",
+        "ExecStart",
+        "Restart",
+        "RestartSec",
+        "TimeoutStartSec",
+        "TimeoutStopSec",
+        "KillSignal",
+        "KillMode",
+        "SendSIGKILL",
+        "MemoryHigh",
+        "MemoryMax",
+        "MemorySwapMax",
+        "CPUQuota",
+        "CPUWeight",
+        "TasksMax",
+        "IOWeight",
+        "NoNewPrivileges",
+        "ProtectSystem",
+        "ProtectHome",
+        "PrivateTmp",
+        "PrivateDevices",
+        "RestrictAddressFamilies",
+        "CapabilityBoundingSet",
+        "AmbientCapabilities",
+        "RestrictSUIDSGID",
+        "LockPersonality",
+        "ProtectKernelTunables",
+        "ProtectKernelModules",
+        "ProtectControlGroups",
+        "RestrictRealtime",
+        "UMask",
+        "ReadWritePaths",
+        "WantedBy",
+    ];
+    const REQUIRED_LINES: &[&str] = &[
+        "Type=simple",
+        "NoNewPrivileges=true",
+        "ProtectSystem=strict",
+        "ProtectHome=true",
+        "PrivateTmp=true",
+        "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX",
+        "CapabilityBoundingSet=",
+        "AmbientCapabilities=",
+        "RestrictSUIDSGID=true",
+        "LockPersonality=true",
+        "ProtectKernelTunables=true",
+        "ProtectKernelModules=true",
+        "ProtectControlGroups=true",
+        "RestrictRealtime=true",
+        "UMask=0077",
+        "KillSignal=SIGTERM",
+        "KillMode=mixed",
+        "WantedBy=multi-user.target",
+    ];
+    let require_exact = |key: &str, value: &str, expected: &str| -> PrivResult<()> {
+        if value == expected {
+            Ok(())
+        } else {
+            Err(PrivError::Invalid(format!(
+                "unit directive '{key}' must be '{expected}' in managed units"
+            )))
+        }
+    };
+    let mut seen_required: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut seen_exec_start = false;
+    let mut has_description = false;
+    let mut section = String::new();
     for line in content.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(';') {
             continue;
         }
-        // Section headers such as [Unit], [Service] and [Install] are valid.
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+        if trimmed.ends_with('\\') {
+            return Err(PrivError::Invalid(
+                "line continuations are not allowed in managed units".into(),
+            ));
+        }
+        if trimmed.starts_with('[') {
+            if !trimmed.ends_with(']') {
+                return Err(PrivError::Invalid("malformed unit section".into()));
+            }
+            if !matches!(trimmed, "[Unit]" | "[Service]" | "[Install]") {
+                return Err(PrivError::Invalid(
+                    "managed units may only use [Unit], [Service] and [Install]".into(),
+                ));
+            }
+            section = trimmed.to_string();
             continue;
         }
         let Some((key, value)) = trimmed.split_once('=') else {
             return Err(PrivError::Invalid("malformed unit line".into()));
         };
-        match key.trim() {
-            "ExecStartPre" | "ExecStartPost" | "ExecStop" | "ExecStopPost" | "ExecReload"
-            | "ExecStart" => {
-                let exec = value.trim();
-                let allowed = exec.starts_with("/bin/sh -c ")
-                    && !exec.contains("/bin/sh -c /bin/sh")
-                    && !exec.contains("lithium-privd");
+        let key = key.trim();
+        let value = value.trim();
+        if !ALLOWED_KEYS.contains(&key) {
+            return Err(PrivError::Invalid(format!(
+                "unit directive '{key}' is not allowed in managed units"
+            )));
+        }
+        if REQUIRED_LINES.contains(&trimmed) {
+            seen_required.insert(trimmed.to_string());
+        }
+        match key {
+            "Description" => {
+                if trimmed == expected_description {
+                    has_description = true;
+                } else {
+                    return Err(PrivError::Invalid(
+                        "unit content does not belong to the requested application".into(),
+                    ));
+                }
+            }
+            "User" | "Group" => {
+                if value != app_user {
+                    return Err(PrivError::Invalid(
+                        "managed unit user or group does not match the application".into(),
+                    ));
+                }
+            }
+            "Type" => require_exact("Type", value, "simple")?,
+            "NoNewPrivileges" => require_exact("NoNewPrivileges", value, "true")?,
+            "ProtectSystem" => require_exact("ProtectSystem", value, "strict")?,
+            "ProtectHome" => require_exact("ProtectHome", value, "true")?,
+            "PrivateTmp" => require_exact("PrivateTmp", value, "true")?,
+            "RestrictAddressFamilies" => {
+                require_exact("RestrictAddressFamilies", value, "AF_INET AF_INET6 AF_UNIX")?
+            }
+            "CapabilityBoundingSet" => require_exact("CapabilityBoundingSet", value, "")?,
+            "AmbientCapabilities" => require_exact("AmbientCapabilities", value, "")?,
+            "RestrictSUIDSGID" => require_exact("RestrictSUIDSGID", value, "true")?,
+            "LockPersonality" => require_exact("LockPersonality", value, "true")?,
+            "ProtectKernelTunables" => require_exact("ProtectKernelTunables", value, "true")?,
+            "ProtectKernelModules" => require_exact("ProtectKernelModules", value, "true")?,
+            "ProtectControlGroups" => require_exact("ProtectControlGroups", value, "true")?,
+            "RestrictRealtime" => require_exact("RestrictRealtime", value, "true")?,
+            "UMask" => require_exact("UMask", value, "0077")?,
+            "KillSignal" => require_exact("KillSignal", value, "SIGTERM")?,
+            "KillMode" => require_exact("KillMode", value, "mixed")?,
+            "SendSIGKILL" => require_exact("SendSIGKILL", value, "yes")?,
+            "WorkingDirectory" => {
+                if !value.starts_with(&format!("{app_root}releases/"))
+                    || value.split('/').any(|c| c == "..")
+                {
+                    return Err(PrivError::Invalid(
+                        "working directory must be an application release".into(),
+                    ));
+                }
+            }
+            "EnvironmentFile" => {
+                if value != expected_env && value != expected_env_required {
+                    return Err(PrivError::Invalid(
+                        "managed unit environment file must belong to the application".into(),
+                    ));
+                }
+            }
+            "Environment" => {
+                let port = value
+                    .strip_prefix("PORT=")
+                    .and_then(|p| p.parse::<u16>().ok());
+                if !matches!(port, Some(1..=65535)) {
+                    return Err(PrivError::Invalid(
+                        "managed unit may only set a valid PORT environment value".into(),
+                    ));
+                }
+            }
+            "ExecStart" => {
+                if seen_exec_start {
+                    return Err(PrivError::Invalid(
+                        "managed units may only contain one ExecStart".into(),
+                    ));
+                }
+                seen_exec_start = true;
+                let allowed = value.starts_with("/bin/sh -c \"")
+                    && value.ends_with('"')
+                    && !value.contains("/bin/sh -c /bin/sh")
+                    && !value.contains("lithium-privd");
                 if !allowed {
                     return Err(PrivError::Invalid(
                         "managed units may only run the application start command".into(),
                     ));
                 }
             }
-            "User" | "Group" => {
-                if !value.trim().starts_with("lithium-") {
-                    return Err(PrivError::Invalid(
-                        "managed units must run as a dedicated application user".into(),
-                    ));
+            "ReadWritePaths" | "ReadOnlyPaths" => {
+                for token in value.split_whitespace() {
+                    let ok = token == "/dev/null"
+                        || (token.starts_with(&app_root) && !token.split('/').any(|c| c == ".."));
+                    if !ok {
+                        return Err(PrivError::Invalid(
+                            "managed unit paths must stay inside the application directory".into(),
+                        ));
+                    }
                 }
-                if !value.contains(app_id) {
+            }
+            "MemoryHigh"
+            | "MemoryMax"
+            | "CPUQuota"
+            | "CPUWeight"
+            | "TasksMax"
+            | "IOWeight"
+            | "StartLimitIntervalSec"
+            | "StartLimitBurst"
+            | "RestartSec"
+            | "TimeoutStartSec"
+            | "TimeoutStopSec"
+            | "Restart"
+            | "MemorySwapMax"
+            | "PrivateDevices"
+            | "After"
+            | "Wants" => {
+                let valid = !value.is_empty()
+                    && value.chars().all(|c| {
+                        c.is_ascii_alphanumeric() || matches!(c, ' ' | '.' | '-' | '_' | '%' | ':')
+                    });
+                if !valid {
+                    return Err(PrivError::Invalid(format!("invalid value for {key}")));
+                }
+                if key == "PrivateDevices" && !matches!(value, "true" | "false") {
                     return Err(PrivError::Invalid(
-                        "managed unit user does not match the application".into(),
+                        "PrivateDevices must be true or false".into(),
                     ));
                 }
             }
             _ => {}
+        }
+        if section.is_empty() {
+            return Err(PrivError::Invalid(
+                "unit directive appears before any section header".into(),
+            ));
+        }
+    }
+    if !has_description {
+        return Err(PrivError::Invalid(
+            "unit content does not belong to the requested application".into(),
+        ));
+    }
+    if !seen_exec_start {
+        return Err(PrivError::Invalid(
+            "managed unit is missing an application start command".into(),
+        ));
+    }
+    for required in REQUIRED_LINES {
+        if !seen_required.contains(*required) {
+            return Err(PrivError::Invalid(format!(
+                "managed unit is missing required hardening directive '{required}'"
+            )));
         }
     }
     Ok(())
@@ -435,10 +683,13 @@ fn unit_action(app_id: &str, action: UnitAction) -> PrivResult<()> {
             "unit for application '{app_id}' is not installed"
         )));
     }
-    run_fixed(
-        SYSTEMCTL_CANDIDATES,
-        &[action.systemctl_verb(), &unit_name(app_id)],
-    )
+    let unit = unit_name(app_id);
+    if matches!(action, UnitAction::Start | UnitAction::Restart) {
+        // A failed release can hit systemd's StartLimitBurst. Clear the failed
+        // state and restart counter so rollback and recovery starts succeed.
+        let _ = run_fixed(SYSTEMCTL_CANDIDATES, &["reset-failed", &unit]);
+    }
+    run_fixed(SYSTEMCTL_CANDIDATES, &[action.systemctl_verb(), &unit])
 }
 
 fn unit_status(app_id: &str) -> PrivResult<UnitStatus> {
@@ -714,12 +965,45 @@ mod tests {
     use super::*;
     use crate::protocol::{self, Operation, OperationResult, Request, Response};
 
+    fn hardened_test_unit() -> String {
+        "[Unit]\nDescription=lithium-app-demo.service\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\nUser=lithium-demo\nGroup=lithium-demo\nWorkingDirectory=/var/lib/lithium/apps/demo/releases/r1\nEnvironmentFile=-/var/lib/lithium/apps/demo/config/environment\nEnvironment=PORT=3000\nExecStart=/bin/sh -c \"sleep 1\"\nRestart=on-failure\nRestartSec=2\nNoNewPrivileges=true\nProtectSystem=strict\nProtectHome=true\nPrivateTmp=true\nPrivateDevices=false\nRestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX\nCapabilityBoundingSet=\nAmbientCapabilities=\nRestrictSUIDSGID=true\nLockPersonality=true\nProtectKernelTunables=true\nProtectKernelModules=true\nProtectControlGroups=true\nRestrictRealtime=true\nUMask=0077\nKillSignal=SIGTERM\nKillMode=mixed\nSendSIGKILL=yes\nReadWritePaths=/var/lib/lithium/apps/demo/releases/r1 /dev/null\n\n[Install]\nWantedBy=multi-user.target\n".into()
+    }
+
     #[test]
-    fn unit_validation_accepts_section_headers() {
-        let unit = "[Unit]\nDescription=lithium-app-demo.service\n\n[Service]\nUser=lithium-demo\nGroup=lithium-demo\nExecStart=/bin/sh -c \"sleep 1\"\n\n[Install]\nWantedBy=multi-user.target\n";
-        assert!(validate_unit_content("demo", unit).is_ok());
+    fn unit_validation_accepts_hardened_managed_units() {
+        let unit = hardened_test_unit();
+        assert!(validate_unit_content("demo", &unit).is_ok());
         let bad = "[Unit]\nDescription=lithium-app-demo.service\nnot a directive\n";
         assert!(validate_unit_content("demo", bad).is_err());
+        let wrong_app = hardened_test_unit().replace("lithium-demo", "lithium-other");
+        assert!(validate_unit_content("demo", &wrong_app).is_err());
+    }
+
+    #[test]
+    fn unit_validation_rejects_privilege_boundary_directives() {
+        let base = hardened_test_unit();
+        for injection in [
+            "SupplementaryGroups=docker\n",
+            "EnvironmentFile=/etc/shadow\n",
+            "LoadCredential=x:/etc/shadow\n",
+            "ProtectSystem=false\n",
+            "ExecStartPre=/bin/sh -c \"id\"\n",
+            "ReadWritePaths=/etc\n",
+            "User=root\n",
+            "WorkingDirectory=/etc\n",
+        ] {
+            let mut lines: Vec<&str> = base.lines().collect();
+            lines.insert(8, injection.trim_end_matches('\n'));
+            let mutated = lines.join("\n");
+            assert!(
+                validate_unit_content("demo", &mutated).is_err(),
+                "injection must be rejected: {injection}"
+            );
+        }
+        let without_hardening = base.replace("NoNewPrivileges=true\n", "");
+        assert!(validate_unit_content("demo", &without_hardening).is_err());
+        let continuation = base.replace("Restart=on-failure", "Restart=on-failure\\\nUser=root");
+        assert!(validate_unit_content("demo", &continuation).is_err());
     }
 
     #[test]

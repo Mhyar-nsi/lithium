@@ -516,6 +516,11 @@ impl Database {
         dispatch!(self, db => db.prune_webhook_deliveries(older_than))
     }
 
+    /// Remove a claimed delivery id so a provider redelivery can be processed.
+    pub fn remove_webhook_delivery(&self, app_id: &str, delivery_id: &str) -> Result<()> {
+        dispatch!(self, db => db.remove_webhook_delivery(app_id, delivery_id))
+    }
+
     // ----- audit ------------------------------------------------------------
 
     pub fn add_audit(&self, actor: &str, action: &str, detail: &str) -> Result<()> {

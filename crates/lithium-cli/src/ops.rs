@@ -506,9 +506,16 @@ fn install_user_and_dirs() -> Result<()> {
             ],
         )?;
     }
+    // Shared parents are traverse-only for other local users so native app
+    // users can reach their own directory without reading the control-plane
+    // database (0640 lithium:lithium) or other applications' files.
+    for dir in ["/var/lib/lithium", "/var/lib/lithium/apps"] {
+        run_checked(
+            "install",
+            &["-d", "-m", "0711", "-o", "lithium", "-g", "lithium", dir],
+        )?;
+    }
     for dir in [
-        "/var/lib/lithium",
-        "/var/lib/lithium/apps",
         "/var/lib/lithium/builds",
         "/var/lib/lithium/backups",
         "/var/lib/lithium/logs",
@@ -531,6 +538,50 @@ fn install_user_and_dirs() -> Result<()> {
             "install",
             &["-d", "-m", "0750", "-o", "root", "-g", "lithium", dir],
         )?;
+    }
+    install_caddy_service_integration()?;
+    Ok(())
+}
+
+/// Make the distribution Caddy service use Lithium's managed Caddyfile and
+/// let the caddy user traverse the data/config trees. Skipped when Caddy or
+/// its service account are not installed.
+#[cfg(unix)]
+fn install_caddy_service_integration() -> Result<()> {
+    const DROPIN_DIR: &str = "/etc/systemd/system/caddy.service.d";
+    const DROPIN_PATH: &str = "/etc/systemd/system/caddy.service.d/lithium.conf";
+    const DROPIN: &str = "[Service]\nExecStart=\nExecStart=/usr/bin/caddy run --environ --config /etc/lithium/caddy/Caddyfile\nExecReload=\nExecReload=/usr/bin/caddy reload --config /etc/lithium/caddy/Caddyfile --force\n";
+    const PLACEHOLDER: &str = "# Managed by Lithium. Manual changes are overwritten.\n{\n\tadmin 127.0.0.1:2019\n}\n\nhttp://localhost {\n\trespond \"Lithium reverse proxy has no domains configured.\" 404\n}\n";
+    let has_caddy_user = run_capture("id", &["-u", "caddy"]).is_some();
+    if !has_caddy_user || !Path::new("/usr/bin/caddy").is_file() {
+        return Ok(());
+    }
+    let mut changed = false;
+    let groups = run_capture("id", &["-nG", "caddy"]).unwrap_or_default();
+    if !groups.split_whitespace().any(|g| g == "lithium") {
+        run_checked("usermod", &["-aG", "lithium", "caddy"])?;
+        changed = true;
+    }
+    let placeholder = Path::new("/etc/lithium/caddy/Caddyfile");
+    if !placeholder.exists() {
+        write_file(placeholder, PLACEHOLDER, 0o644)?;
+    }
+    let current = std::fs::read_to_string(DROPIN_PATH).unwrap_or_default();
+    if current != DROPIN {
+        std::fs::create_dir_all(DROPIN_DIR)?;
+        write_file(Path::new(DROPIN_PATH), DROPIN, 0o644)?;
+        changed = true;
+    }
+    if changed {
+        run_checked("systemctl", &["daemon-reload"])?;
+        let active = Command::new("systemctl")
+            .args(["is-active", "caddy.service"])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        if active {
+            run_checked("systemctl", &["restart", "caddy.service"])?;
+        }
     }
     Ok(())
 }
@@ -1018,7 +1069,11 @@ pub fn install(config_arg: Option<&PathBuf>, options: InstallOptions) -> Result<
     } else {
         run_checked("systemctl", &["enable", "--now", "lithium-privd.socket"])?;
         run_checked("systemctl", &["enable", "--now", "lithiumd.service"])?;
-        println!("installed and started lithium-privd.socket and lithiumd.service");
+        // `enable --now` does not restart an already-running service after an
+        // upgrade, so explicitly restart both units to load the new binaries.
+        run_best_effort("systemctl", &["try-restart", "lithium-privd.service"]);
+        run_checked("systemctl", &["restart", "lithiumd.service"])?;
+        println!("installed and (re)started lithium-privd.socket and lithiumd.service");
     }
     let config = DaemonConfig::load(Some(&target_config))?;
     println!("dashboard: http://{}/setup", config.bind);
@@ -1064,6 +1119,9 @@ pub fn uninstall(config_arg: Option<&PathBuf>, purge: bool, yes: bool) -> Result
         remove_if_exists(&Path::new(UNIT_DIR).join(unit));
     }
     remove_if_exists(Path::new("/usr/lib/tmpfiles.d/lithium.conf"));
+    remove_if_exists(Path::new(
+        "/etc/systemd/system/caddy.service.d/lithium.conf",
+    ));
     run_best_effort("systemctl", &["daemon-reload"]);
     for name in ["lithium", "lithiumd", "lithium-privd"] {
         remove_if_exists(&Path::new(BIN_DIR).join(name));
@@ -1110,7 +1168,7 @@ pub fn uninstall(config_arg: Option<&PathBuf>, purge: bool, yes: bool) -> Result
     Ok(ExitCode::SUCCESS)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod unit_file_tests {
     use super::*;
 
@@ -1138,6 +1196,13 @@ mod unit_file_tests {
     }
 
     #[test]
+    fn daemon_unit_can_read_application_journal_logs() {
+        assert!(UNIT_LITHIUMD
+            .lines()
+            .any(|line| line.trim() == "SupplementaryGroups=systemd-journal"));
+    }
+
+    #[test]
     fn privileged_helper_unit_can_manage_system_users() {
         let writable = UNIT_PRIVD
             .lines()
@@ -1150,6 +1215,25 @@ mod unit_file_tests {
         );
         assert!(paths.contains(&"/var/lib/lithium"));
         assert!(paths.contains(&"/run/lithium"));
+    }
+
+    #[test]
+    fn tmpfiles_lets_app_users_traverse_shared_parents() {
+        let data_parent = TMPFILES
+            .lines()
+            .find(|line| line.starts_with("d /var/lib/lithium "))
+            .expect("data parent tmpfiles entry");
+        assert!(data_parent.contains(" 0711 "), "{data_parent}");
+        let apps_parent = TMPFILES
+            .lines()
+            .find(|line| line.starts_with("d /var/lib/lithium/apps "))
+            .expect("apps parent tmpfiles entry");
+        assert!(apps_parent.contains(" 0711 "), "{apps_parent}");
+        let private_dir = TMPFILES
+            .lines()
+            .find(|line| line.starts_with("d /var/lib/lithium/builds "))
+            .expect("builds tmpfiles entry");
+        assert!(private_dir.contains(" 0750 "), "{private_dir}");
     }
 }
 

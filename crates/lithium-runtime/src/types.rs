@@ -70,6 +70,8 @@ pub struct RuntimeConfig {
     pub restart_policy: String,
     pub startup_timeout_secs: u64,
     pub shutdown_timeout_secs: u64,
+    /// Whether the application is enabled to run and start at boot.
+    pub enabled: bool,
 }
 
 /// Normalized runtime state.

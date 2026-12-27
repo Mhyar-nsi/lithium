@@ -18,7 +18,7 @@ use lithium_core::resource::{available_memory_mb, free_disk_mb};
 use lithium_core::state;
 use lithium_core::{LithiumError, Result};
 use lithium_db::Database;
-use lithium_privd::SharedOps;
+use lithium_privd::{SharedOps, UnitAction};
 use lithium_runtime::types::RuntimeConfig;
 use lithium_runtime::{RuntimeRegistry, RuntimeState, RuntimeStatus, RuntimeVolume};
 use serde_json::{json, Value};
@@ -139,6 +139,7 @@ pub struct DeploymentEngine {
     runtimes: Arc<RuntimeRegistry>,
     caddy: CaddyManager,
     cancel_tokens: Mutex<HashMap<String, Arc<CancelToken>>>,
+    enqueue_lock: Mutex<()>,
     queue_tx: mpsc::Sender<String>,
     queue_rx: Mutex<Option<mpsc::Receiver<String>>>,
 }
@@ -161,6 +162,7 @@ impl DeploymentEngine {
             runtimes,
             caddy,
             cancel_tokens: Mutex::new(HashMap::new()),
+            enqueue_lock: Mutex::new(()),
             queue_tx,
             queue_rx: Mutex::new(Some(queue_rx)),
         })
@@ -250,6 +252,13 @@ impl DeploymentEngine {
                 "deployment '{target_deployment_id}' has no restorable artifacts"
             )));
         }
+        if let Some(release) = &target.release_dir {
+            if !Path::new(release).is_dir() {
+                return Err(LithiumError::Conflict(format!(
+                    "deployment '{target_deployment_id}' release is no longer on disk (old releases are pruned)"
+                )));
+            }
+        }
         self.enqueue_inner(app_id, Trigger::Rollback, Some(target_deployment_id), actor)
     }
 
@@ -260,6 +269,12 @@ impl DeploymentEngine {
         previous_override: Option<&str>,
         actor: &str,
     ) -> Result<Deployment> {
+        // Serialize the active-deployment check and insert so two concurrent
+        // requests cannot both create an active deployment for one app.
+        let _enqueue_guard = self
+            .enqueue_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(active) = self.db.active_deployment_for(app_id)? {
             return Err(LithiumError::Conflict(format!(
                 "deployment {} is already in progress for this application",
@@ -386,18 +401,26 @@ impl DeploymentEngine {
                         }
                     }
                     let target = deployment.previous_deployment_id.clone();
-                    let restore_result = match (&target, deployment.trigger) {
-                        (Some(target_id), trigger) if trigger != Trigger::Rollback => {
-                            match self.db.get_deployment(target_id) {
-                                Ok(previous) => self.restore_previous(&app, &previous, &logs),
-                                Err(e) => Err(e.to_string()),
-                            }
-                        }
-                        _ => Err("no previous successful deployment is available".into()),
+                    // A failed manual rollback must restore whichever successful
+                    // deployment was live before it, not the broken target.
+                    let restore_deployment = if deployment.trigger == Trigger::Rollback {
+                        self.db
+                            .latest_successful_deployment(&app.id, None)
+                            .ok()
+                            .flatten()
+                    } else {
+                        target
+                            .as_deref()
+                            .and_then(|id| self.db.get_deployment(id).ok())
+                    };
+                    let restore_target_id = restore_deployment.as_ref().map(|d| d.id.clone());
+                    let restore_result = match &restore_deployment {
+                        Some(previous) => self.restore_previous(&app, previous, &logs),
+                        None => Err("no previous successful deployment is available".into()),
                     };
                     let restore_ok = restore_result.is_ok();
                     let message = match restore_result {
-                        Ok(()) => match &target {
+                        Ok(()) => match &restore_target_id {
                             Some(target_id) => format!(
                                 "{}; rolled back to deployment {target_id}",
                                 failure.message
@@ -819,30 +842,53 @@ impl DeploymentEngine {
             .prepare(&config)
             .map_err(|e| Failure::error(format!("cannot prepare runtime: {e}")))?;
         self.advance(deployment, DeploymentState::Starting, logs)?;
-        let status = provider.status(&app.id).unwrap_or_default();
-        if status.is_running() {
-            logs.info("Application is already running after preparation");
+        if app.runtime == RuntimeKind::Systemd && !app.enabled {
+            logs.info("Application is disabled; unit is installed, disabled and was not started");
         } else {
-            provider
-                .start(&config)
-                .map_err(|e| Failure::error(format!("cannot start application: {e}")))?;
-            let status = self
-                .wait_until_running(app, provider.as_ref(), logs, cancel)
-                .map_err(Failure::with_rollback)?;
-            logs.info(format!(
-                "Runtime reports the application as running{}",
-                status
-                    .pid
-                    .map(|p| format!(" (pid {p})"))
-                    .unwrap_or_default()
-            ));
-        }
-        if app.health.is_enabled() {
-            self.advance(deployment, DeploymentState::HealthChecking, logs)?;
-            self.wait_for_health(app, logs, cancel)
-                .map_err(Failure::with_rollback)?;
-        } else {
-            logs.info("No health check configured; runtime status was verified");
+            let status = provider.status(&app.id).unwrap_or_default();
+            if status.is_running() {
+                if app.runtime == RuntimeKind::Systemd {
+                    // The unit file now points at the new release, but the old
+                    // process keeps serving until systemd restarts it.
+                    logs.info("Application is running; restarting it to activate the new release");
+                    provider.restart(&config).map_err(|e| {
+                        Failure::error(format!("cannot restart application: {e}")).with_rollback()
+                    })?;
+                    let status = self
+                        .wait_until_running(app, provider.as_ref(), logs, cancel)
+                        .map_err(Failure::with_rollback)?;
+                    logs.info(format!(
+                        "Runtime reports the application as running{}",
+                        status
+                            .pid
+                            .map(|p| format!(" (pid {p})"))
+                            .unwrap_or_default()
+                    ));
+                } else {
+                    logs.info("Application is already running after preparation");
+                }
+            } else {
+                provider
+                    .start(&config)
+                    .map_err(|e| Failure::error(format!("cannot start application: {e}")))?;
+                let status = self
+                    .wait_until_running(app, provider.as_ref(), logs, cancel)
+                    .map_err(Failure::with_rollback)?;
+                logs.info(format!(
+                    "Runtime reports the application as running{}",
+                    status
+                        .pid
+                        .map(|p| format!(" (pid {p})"))
+                        .unwrap_or_default()
+                ));
+            }
+            if app.health.is_enabled() {
+                self.advance(deployment, DeploymentState::HealthChecking, logs)?;
+                self.wait_for_health(app, logs, cancel)
+                    .map_err(Failure::with_rollback)?;
+            } else {
+                logs.info("No health check configured; runtime status was verified");
+            }
         }
         if app.runtime == RuntimeKind::Systemd {
             let release = release_dir
@@ -1040,6 +1086,7 @@ impl DeploymentEngine {
                     restart_policy: app.restart_policy.clone(),
                     startup_timeout_secs: app.startup_timeout_secs,
                     shutdown_timeout_secs: app.shutdown_timeout_secs,
+                    enabled: app.enabled,
                 })
             }
             RuntimeKind::Podman | RuntimeKind::Docker => {
@@ -1067,6 +1114,7 @@ impl DeploymentEngine {
                     restart_policy: app.restart_policy.clone(),
                     startup_timeout_secs: app.startup_timeout_secs,
                     shutdown_timeout_secs: app.shutdown_timeout_secs,
+                    enabled: app.enabled,
                 })
             }
         }
@@ -1364,6 +1412,12 @@ impl DeploymentEngine {
                     provider.start(&config).map_err(|e| e.to_string())?;
                     self.wait_until_running(app, provider.as_ref(), logs, &cancel)
                         .map_err(|f| f.message)?;
+                } else if app.runtime == RuntimeKind::Systemd {
+                    // Restore the previous release into a process that is still
+                    // running the failed release.
+                    provider.restart(&config).map_err(|e| e.to_string())?;
+                    self.wait_until_running(app, provider.as_ref(), logs, &cancel)
+                        .map_err(|f| f.message)?;
                 }
                 if app.runtime == RuntimeKind::Systemd {
                     let release =
@@ -1472,6 +1526,11 @@ impl DeploymentEngine {
         action: LifecycleAction,
     ) -> Result<RuntimeStatus> {
         let logs = self.operation_log(&app.id)?;
+        if !app.enabled && matches!(action, LifecycleAction::Start | LifecycleAction::Restart) {
+            return Err(LithiumError::Conflict(
+                "application is disabled; enable it before starting".into(),
+            ));
+        }
         if app.build_strategy == lithium_core::model::BuildStrategy::Static {
             return Err(LithiumError::Invalid(format!(
                 "static applications have no process to {}; deploy a new release instead",
@@ -1666,10 +1725,90 @@ impl DeploymentEngine {
         &self.caddy.config.config_path
     }
 
+    /// Enable or disable an application. Disabling stops the running workload
+    /// and removes boot autostart; enabling restores boot autostart without
+    /// starting it immediately. Static sites have no process to manage.
+    pub fn set_application_enabled(&self, app_id: &str, enabled: bool) -> Result<()> {
+        let app = self.db.get_application(app_id)?;
+        if app.build_strategy == BuildStrategy::Static {
+            return Ok(());
+        }
+        let has_deployment = self
+            .db
+            .latest_successful_deployment(app_id, None)?
+            .is_some();
+        if !enabled {
+            match app.build_strategy {
+                BuildStrategy::Compose => {
+                    if has_deployment {
+                        let deployment = self.latest_successful(app_id)?;
+                        let logs = self.operation_log(app_id)?;
+                        if let Some(release) = deployment.release_dir.as_ref().map(PathBuf::from) {
+                            if let Ok((file, _)) = compose::load_compose_file(&release) {
+                                let envs = self.env_pairs(app_id, false)?;
+                                let cancel = CancelToken::new();
+                                let _ = compose::compose_down(
+                                    app.runtime,
+                                    &release,
+                                    &file,
+                                    &format!("lithium-{app_id}"),
+                                    &envs,
+                                    Duration::from_secs(120),
+                                    &cancel,
+                                    &logs,
+                                );
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    if has_deployment {
+                        let provider = self.runtimes.provider(app.runtime);
+                        let _ = provider.stop(app_id);
+                    }
+                    if app.runtime == RuntimeKind::Systemd {
+                        let _ = self.runtimes.ops().unit_action(app_id, UnitAction::Disable);
+                    }
+                }
+            }
+        } else if app.runtime == RuntimeKind::Systemd && has_deployment {
+            let _ = self.runtimes.ops().unit_action(app_id, UnitAction::Enable);
+        }
+        Ok(())
+    }
+
+    /// Delete an application record after stopping its runtime and refreshing
+    /// the reverse proxy. Persistent data directories are never touched.
+    pub fn delete_application(&self, app_id: &str) -> Result<()> {
+        self.db.get_application(app_id)?;
+        if let Some(active) = self.db.active_deployment_for(app_id)? {
+            return Err(LithiumError::Conflict(format!(
+                "cannot delete application while deployment {} is active",
+                active.id
+            )));
+        }
+        self.remove_application_resources(app_id)?;
+        self.db.delete_application(app_id)?;
+        if self.caddy.enabled() {
+            self.refresh_proxy().map_err(|error| {
+                LithiumError::Runtime(format!(
+                    "application was deleted, but Caddy could not be updated: {error}"
+                ))
+            })?;
+        }
+        Ok(())
+    }
+
     /// Stop and remove the runtime resources of an application before its
     /// record is deleted. Persistent data directories are never touched.
     pub fn remove_application_resources(&self, app_id: &str) -> Result<()> {
         let app = self.db.get_application(app_id)?;
+        if let Some(active) = self.db.active_deployment_for(app_id)? {
+            return Err(LithiumError::Conflict(format!(
+                "cannot modify application resources while deployment {} is active",
+                active.id
+            )));
+        }
         let logs = self.operation_log(app_id)?;
         match app.build_strategy {
             BuildStrategy::Static => {}
@@ -1946,7 +2085,12 @@ mod tests {
             let deadline = std::time::Instant::now() + Duration::from_secs(15);
             loop {
                 let stored = env.engine.db.get_deployment(&deployment.id).unwrap();
-                if stored.state != DeploymentState::Queued {
+                if matches!(
+                    stored.state,
+                    DeploymentState::Successful
+                        | DeploymentState::Failed
+                        | DeploymentState::Cancelled
+                ) {
                     assert_eq!(
                         stored.state,
                         DeploymentState::Successful,
@@ -1991,6 +2135,32 @@ mod tests {
         assert!(log.contains("No health check configured"));
         let app = env.engine.db.get_application("demo").unwrap();
         assert!(app.last_deployed_at.is_some());
+    }
+
+    #[test]
+    fn redeploy_restarts_running_native_application() {
+        let env = TestEnv::new();
+        env.create_native_app("demo", &native_input("sleep 1"));
+        let first = env.engine.enqueue("demo", Trigger::Manual, "test").unwrap();
+        env.engine.execute_deployment(&first.id).unwrap();
+        assert_eq!(env.ops.restart_count("demo"), 0);
+
+        let input = native_input("sleep 2");
+        env.engine.db.update_application("demo", &input).unwrap();
+        let second = env.engine.enqueue("demo", Trigger::Manual, "test").unwrap();
+        env.engine.execute_deployment(&second.id).unwrap();
+        let stored = env.engine.db.get_deployment(&second.id).unwrap();
+        assert_eq!(
+            stored.state,
+            DeploymentState::Successful,
+            "{:?}",
+            stored.error
+        );
+        assert_eq!(
+            env.ops.restart_count("demo"),
+            1,
+            "a redeployed running native application must be restarted to activate the new release"
+        );
     }
 
     #[test]
@@ -2049,7 +2219,7 @@ mod tests {
             error.contains(&format!("rolled back to deployment {}", first.id)),
             "{error}"
         );
-        // Previous release remains current.
+        // Previous release remains current and was restarted into the running app.
         let latest_ok = env
             .engine
             .db
@@ -2057,6 +2227,11 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(latest_ok.id, first.id);
+        assert_eq!(
+            env.ops.restart_count("demo"),
+            2,
+            "the failed deployment and the rollback must each restart the native app"
+        );
     }
 
     #[test]
@@ -2093,6 +2268,11 @@ mod tests {
         );
         let unit = env.ops.installed_unit("demo").unwrap();
         assert!(unit.contains("ExecStart=/bin/sh -c \"sleep 1\""), "{unit}");
+        assert_eq!(
+            env.ops.restart_count("demo"),
+            2,
+            "the second deployment and the rollback must each restart the native app"
+        );
     }
 
     #[test]

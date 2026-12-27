@@ -222,6 +222,9 @@ async fn update_app(
     let ctx = api_auth(&state, &headers)?;
     validate_application_input(&input)?;
     let app = state.db.update_application(&id, &input)?;
+    if let Err(error) = state.engine.set_application_enabled(&id, app.enabled) {
+        tracing::warn!(%error, app = %id, "cannot apply enabled state to application runtime");
+    }
     audit(&state, &ctx, "app.update", &format!("app={id}"));
     Ok(Json(json!({ "application": app })))
 }
@@ -234,12 +237,7 @@ async fn delete_app(
     let ctx = api_auth(&state, &headers)?;
     let st = state.clone();
     let app_id = id.clone();
-    blocking(move || {
-        st.db.get_application(&app_id)?;
-        st.engine.remove_application_resources(&app_id)?;
-        st.db.delete_application(&app_id)
-    })
-    .await?;
+    blocking(move || st.engine.delete_application(&app_id)).await?;
     audit(
         &state,
         &ctx,

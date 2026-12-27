@@ -36,6 +36,19 @@ pub fn verify_password(password: &str, hash: &str) -> bool {
         .is_ok()
 }
 
+/// Perform a dummy Argon2 verification for unknown usernames so response
+/// timing does not reveal whether an account exists.
+pub fn dummy_password_verify(password: &str) {
+    use std::sync::OnceLock;
+    static DUMMY_HASH: OnceLock<String> = OnceLock::new();
+    let hash = DUMMY_HASH.get_or_init(|| {
+        hash_password("lithium-timing-equalizer-not-a-real-account").unwrap_or_else(|_| {
+            "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHQ$ZmFrZWhhc2hmb3J0aW1pbmc".into()
+        })
+    });
+    let _ = verify_password(password, hash);
+}
+
 /// Validate password strength: 12-128 characters.
 pub fn validate_password(password: &str) -> Result<()> {
     let len = password.chars().count();

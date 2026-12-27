@@ -1471,6 +1471,8 @@ pub fn deployment_page(row: &DeploymentRow, log_text: &str, csrf: &str) -> Html 
     }
 }
 
+pub use crate::views_pages::{domains_page, guide_page, servers_page, settings_page};
+
 #[cfg(test)]
 mod tests {
     use super::CSS;
@@ -1485,5 +1487,3 @@ mod tests {
         assert!(mobile.contains(".icon-btn.sidebar-close { display: inline-flex; }"));
     }
 }
-
-pub use crate::views_pages::{domains_page, guide_page, servers_page, settings_page};

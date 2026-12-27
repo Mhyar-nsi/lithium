@@ -66,4 +66,7 @@ lithium status
 ```
 
 `lithium install` changes the host (users, directories, systemd units). Use a
-disposable VM or container with systemd when testing installation.
+disposable VM or container with systemd when testing installation. For the
+repeatable end-to-end acceptance runner, fixtures and Windows access checks,
+see [Acceptance testing](../testing/acceptance.md) and
+[Integration fixtures](../../tests/fixtures/integration/README.md).

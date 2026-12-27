@@ -294,13 +294,21 @@ pub async fn login_submit(State(state): State<AppState>, Form(form): Form<LoginF
         )
             .into_response();
     }
-    let record = match state.db.find_user_with_hash(&username) {
-        Ok(Some(record)) => record,
-        Ok(None) => {
-            state.login_limiter.record_failure(&username);
-            return html_response(views::login_page(Some("invalid username or password")));
+    let valid_username = auth::validate_username(&username).is_ok();
+    let record = if valid_username {
+        match state.db.find_user_with_hash(&username) {
+            Ok(record) => record,
+            Err(error) => return internal_error_response(&error.to_string()),
         }
-        Err(error) => return internal_error_response(&error.to_string()),
+    } else {
+        None
+    };
+    let Some(record) = record else {
+        // Equalize timing with a real password check and avoid leaking whether
+        // the username exists.
+        auth::dummy_password_verify(&form.password);
+        state.login_limiter.record_failure(&username);
+        return html_response(views::login_page(Some("invalid username or password")));
     };
     if !auth::verify_password(&form.password, &record.password_hash) {
         state.login_limiter.record_failure(&username);
@@ -732,6 +740,12 @@ pub async fn app_edit_submit(
     };
     match state.db.update_application(&id, &input) {
         Ok(updated) => {
+            if let Err(error) = state
+                .engine
+                .set_application_enabled(&updated.id, updated.enabled)
+            {
+                tracing::warn!(%error, app = %updated.id, "cannot apply enabled state to application runtime");
+            }
             audit(
                 &state,
                 &session.user.username,
@@ -765,13 +779,7 @@ pub async fn app_delete(
     }
     let st = state.clone();
     let id_clone = id.clone();
-    let result = tokio::task::spawn_blocking(move || -> Result<()> {
-        st.db.get_application(&id_clone)?;
-        st.engine.remove_application_resources(&id_clone)?;
-        st.db.delete_application(&id_clone)?;
-        Ok(())
-    })
-    .await;
+    let result = tokio::task::spawn_blocking(move || st.engine.delete_application(&id_clone)).await;
     match result {
         Ok(Ok(())) => {
             audit(
@@ -1543,16 +1551,28 @@ pub async fn password_change(
     if let Err(response) = check_csrf(&session, &form._csrf, "/settings") {
         return response;
     }
+    let limiter_key = format!("password-change:{}", session.user.username);
+    if let Err(seconds) = state.login_limiter.check(&limiter_key) {
+        return web_error(
+            &session,
+            &LithiumError::Invalid(format!(
+                "too many failed attempts; try again in {seconds} seconds"
+            )),
+            "/settings",
+        );
+    }
     let result = (|| -> Result<()> {
         let record = state
             .db
             .find_user_with_hash(&session.user.username)?
             .ok_or_else(|| LithiumError::NotFound("user not found".into()))?;
         if !auth::verify_password(&form.current_password, &record.password_hash) {
+            state.login_limiter.record_failure(&limiter_key);
             return Err(LithiumError::Invalid(
                 "current password is incorrect".into(),
             ));
         }
+        state.login_limiter.clear(&limiter_key);
         auth::validate_password(&form.new_password)?;
         if form.new_password != form.confirm_password {
             return Err(LithiumError::Invalid("new passwords do not match".into()));

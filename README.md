@@ -70,8 +70,8 @@ helper (`lithium-privd`) and a matching `lithium` CLI.
                      +--------+---------+
                               |
         /etc/systemd/system/lithium-app-*.service
-        /etc/lithium/apps/*.env, /etc/lithium/caddy/Caddyfile
-        /var/lib/lithium/apps/<id>/{releases,data,config}
+        /etc/lithium/caddy/Caddyfile
+        /var/lib/lithium/apps/<id>/{releases,data,config/environment}
 ```
 
 - **`lithiumd`** runs the web dashboard, JSON API, auth, webhooks and the
@@ -346,8 +346,11 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and
 - [Security model](docs/architecture/security.md)
 - [Linux installation and configuration](docs/installation/linux.md)
 - [Deployment strategies](docs/deployment/native.md)
+- [Application databases and services](docs/deployment/application-services.md)
 - [HTTP API reference](docs/api.md)
 - [Operations runbook](docs/operations/runbook.md)
+- [Acceptance testing](docs/testing/acceptance.md)
+- [Access from a Windows host](docs/testing/windows-host-access.md)
 - [Development setup](docs/development/setup.md)
 - [Architecture decision records](docs/adr/0001-native-systemd-first.md)
 - [Changelog](CHANGELOG.md)

@@ -64,6 +64,8 @@ pub enum UnitAction {
     Start,
     Stop,
     Restart,
+    Enable,
+    Disable,
 }
 
 impl UnitAction {
@@ -72,6 +74,8 @@ impl UnitAction {
             Self::Start => "start",
             Self::Stop => "stop",
             Self::Restart => "restart",
+            Self::Enable => "enable",
+            Self::Disable => "disable",
         }
     }
 }
@@ -320,6 +324,7 @@ struct MockApp {
     env: Option<String>,
     status: UnitStatus,
     removed: bool,
+    restarts: u32,
 }
 
 impl MockOps {
@@ -339,6 +344,15 @@ impl MockOps {
             .lock()
             .ok()
             .and_then(|s| s.apps.get(app_id).and_then(|a| a.env.clone()))
+    }
+
+    /// Number of times the unit has been restarted through the mock helper.
+    pub fn restart_count(&self, app_id: &str) -> u32 {
+        self.state
+            .lock()
+            .ok()
+            .and_then(|s| s.apps.get(app_id).map(|a| a.restarts))
+            .unwrap_or(0)
     }
 
     pub fn caddy_config(&self) -> Option<String> {
@@ -433,6 +447,9 @@ impl PrivilegedOps for MockOps {
             }
             match action {
                 UnitAction::Start | UnitAction::Restart => {
+                    if matches!(action, UnitAction::Restart) {
+                        app.restarts += 1;
+                    }
                     app.status.active_state = "active".into();
                     app.status.sub_state = "running".into();
                     if app.status.main_pid.is_none() {
@@ -446,6 +463,7 @@ impl PrivilegedOps for MockOps {
                     app.status.sub_state = "dead".into();
                     app.status.main_pid = None;
                 }
+                UnitAction::Enable | UnitAction::Disable => {}
             }
             Ok(())
         })

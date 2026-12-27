@@ -229,7 +229,59 @@ fn detect_build_command(dir: &Path) -> Option<DetectedBuild> {
             build: "composer install --no-dev --optimize-autoloader".into(),
         });
     }
+    if dir.join("Gemfile").is_file() {
+        return Some(DetectedBuild {
+            kind: "Ruby",
+            build: "bundle config set --local without 'development test' && bundle install".into(),
+        });
+    }
+    if dir.join("pom.xml").is_file() {
+        let build = if dir.join("mvnw").is_file() {
+            "sh ./mvnw -B -DskipTests package"
+        } else {
+            "mvn -B -DskipTests package"
+        };
+        return Some(DetectedBuild {
+            kind: "Java (Maven)",
+            build: build.into(),
+        });
+    }
+    if dir.join("build.gradle").is_file() || dir.join("build.gradle.kts").is_file() {
+        let build = if dir.join("gradlew").is_file() {
+            "sh ./gradlew -x test build"
+        } else {
+            "gradle -x test build"
+        };
+        return Some(DetectedBuild {
+            kind: "Java (Gradle)",
+            build: build.into(),
+        });
+    }
+    if dotnet_project_file(dir).is_some() {
+        return Some(DetectedBuild {
+            kind: ".NET",
+            build: "dotnet publish -c Release -o out".into(),
+        });
+    }
     None
+}
+
+/// Find the first .NET project file in the base directory (non-recursive).
+fn dotnet_project_file(dir: &Path) -> Option<std::path::PathBuf> {
+    let mut entries: Vec<_> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_file()
+                && matches!(
+                    path.extension().and_then(|e| e.to_str()),
+                    Some("csproj" | "fsproj" | "vbproj")
+                )
+        })
+        .collect();
+    entries.sort();
+    entries.into_iter().next()
 }
 
 fn detect_start_command(dir: &Path, python_venv: bool) -> Option<String> {
@@ -309,6 +361,48 @@ fn detect_start_command(dir: &Path, python_venv: bool) -> Option<String> {
     }
     if dir.join("main.py").is_file() {
         return Some(format!("{python} main.py"));
+    }
+    if dir.join("Gemfile").is_file() {
+        let gemfile = std::fs::read_to_string(dir.join("Gemfile"))
+            .unwrap_or_default()
+            .to_lowercase();
+        if dir.join("bin/rails").is_file()
+            || dir.join("config/application.rb").is_file()
+            || gemfile.contains("rails")
+        {
+            return Some("bundle exec rails server -b 0.0.0.0 -p ${PORT:-3000}".into());
+        }
+        if gemfile.contains("sinatra") {
+            return Some("bundle exec ruby app.rb -o 0.0.0.0 -p ${PORT:-3000}".into());
+        }
+        if dir.join("config.ru").is_file() {
+            return Some("bundle exec rackup -o 0.0.0.0 -p ${PORT:-3000}".into());
+        }
+    }
+    if dir.join("pom.xml").is_file() {
+        return Some(
+            "JAR=$(find target -maxdepth 1 -type f -name '*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' ! -name '*-plain.jar' | head -n 1); test -n \"$JAR\" && exec java -jar \"$JAR\"".into(),
+        );
+    }
+    if dir.join("build.gradle").is_file() || dir.join("build.gradle.kts").is_file() {
+        return Some(
+            "JAR=$(find build/libs -maxdepth 1 -type f -name '*.jar' ! -name '*-sources.jar' ! -name '*-javadoc.jar' ! -name '*-plain.jar' | head -n 1); test -n \"$JAR\" && exec java -jar \"$JAR\"".into(),
+        );
+    }
+    if let Some(project) = dotnet_project_file(dir) {
+        let stem = project
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .map(|s| {
+                s.chars()
+                    .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+                    .collect::<String>()
+            })
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "app".into());
+        return Some(format!(
+            "ASPNETCORE_URLS=http://0.0.0.0:${{PORT:-5000}} dotnet out/{stem}.dll"
+        ));
     }
     None
 }
@@ -545,6 +639,59 @@ mod tests {
         let plan = plan_deployment(&app, Some(&dir), "dep1").unwrap();
         assert_eq!(plan.image.as_deref(), Some("lithium-demo:dep1"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn detects_ruby_java_and_dotnet_projects() {
+        let base = std::env::temp_dir().join(format!("lithium-plan-{}", uuid::Uuid::new_v4()));
+        let ruby = base.join("ruby");
+        std::fs::create_dir_all(ruby.join("config")).unwrap();
+        std::fs::write(
+            ruby.join("Gemfile"),
+            "source 'https://rubygems.org'\ngem 'sinatra'\n",
+        )
+        .unwrap();
+        std::fs::write(ruby.join("app.rb"), "require 'sinatra'\n").unwrap();
+        let app = app(BuildStrategy::Native, RuntimeKind::Systemd);
+        let plan = plan_deployment(&app, Some(&ruby), "dep1").unwrap();
+        assert!(plan
+            .build_command
+            .as_deref()
+            .unwrap()
+            .contains("bundle install"));
+        assert_eq!(
+            plan.start_command.as_deref(),
+            Some("bundle exec ruby app.rb -o 0.0.0.0 -p ${PORT:-3000}")
+        );
+
+        let java = base.join("java");
+        std::fs::create_dir_all(&java).unwrap();
+        std::fs::write(
+            java.join("pom.xml"),
+            "<project><artifactId>demo</artifactId></project>",
+        )
+        .unwrap();
+        let plan = plan_deployment(&app, Some(&java), "dep1").unwrap();
+        assert!(plan.build_command.as_deref().unwrap().contains("package"));
+        assert!(plan.start_command.as_deref().unwrap().contains("java -jar"));
+
+        let dotnet = base.join("dotnet");
+        std::fs::create_dir_all(&dotnet).unwrap();
+        std::fs::write(
+            dotnet.join("webapp.csproj"),
+            "<Project Sdk=\"Microsoft.NET.Sdk.Web\"></Project>",
+        )
+        .unwrap();
+        let plan = plan_deployment(&app, Some(&dotnet), "dep1").unwrap();
+        assert_eq!(
+            plan.build_command.as_deref(),
+            Some("dotnet publish -c Release -o out")
+        );
+        assert_eq!(
+            plan.start_command.as_deref(),
+            Some("ASPNETCORE_URLS=http://0.0.0.0:${PORT:-5000} dotnet out/webapp.dll")
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

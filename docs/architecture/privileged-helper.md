@@ -25,14 +25,14 @@ program, argument list, file path or unit name from the client.
 | Operation | Effect |
 | --------- | ------ |
 | `Ping` | Returns the helper version. |
-| `PrepareApp { app_id }` | Creates the `lithium-<app>` system user if missing, creates `releases/`, `data/`, `config/` under `/var/lib/lithium/apps/<app_id>` and `/etc/lithium/apps`, and sets group ownership. |
+| `PrepareApp { app_id }` | Creates the `lithium-<app>` system user if missing; creates `releases/`, `data/` and `config/` under `/var/lib/lithium/apps/<app_id>`; sets shared parents to `0711 lithium:lithium`, the app directory to `0710 lithium:lithium-<app>`, `config/` to `0700 lithium:lithium` and `data/`/`releases/` to the app group without world access. |
 | `RemoveAppUser { app_id }` | Deletes the `lithium-<app>` user. |
 | `InstallUnit { app_id, content }` | Atomically writes `/etc/systemd/system/lithium-app-<app_id>.service` (0644). |
 | `RemoveUnit { app_id }` | Removes the application unit file. |
 | `DaemonReload` | Runs the fixed `systemctl daemon-reload`. |
-| `UnitAction { app_id, action }` | Runs `systemctl start|stop|restart|enable|disable` on `lithium-app-<app_id>.service`. |
+| `UnitAction { app_id, action }` | Runs `systemctl start|stop|restart|enable|disable` on `lithium-app-<app_id>.service`. Before `start` and `restart` it runs `systemctl reset-failed` so a unit that hit the start limit can recover. |
 | `UnitStatus { app_id }` | Reads `systemctl show` properties for the unit. |
-| `WriteAppEnv { app_id, content }` | Atomically writes `/etc/lithium/apps/<app_id>.env` (0640, root:`lithium-<app>`). |
+| `WriteAppEnv { app_id, content }` | Atomically writes `/var/lib/lithium/apps/<app_id>/config/environment` (0600 `lithium:lithium` inside mode-0700 `config/`). systemd reads it for the unit; the app user cannot read it directly. |
 | `RemoveAppEnv { app_id }` | Removes the env file. |
 | `WriteCaddyConfig { content }` | Atomically writes `/etc/lithium/caddy/Caddyfile`. |
 

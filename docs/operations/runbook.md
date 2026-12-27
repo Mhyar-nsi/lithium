@@ -34,6 +34,8 @@ entry `/usr/lib/tmpfiles.d/lithium.conf` recreates it at boot).
 | Caddy reload fails | Check `caddy validate` output in the deployment log, `caddy.admin_url` (must be loopback) and that Caddy is running. Failed domain add rolls the domain back. |
 | Static site 404 | Caddy must be enabled and a domain added; check `<data>/apps/<id>/current` points to the release. |
 | Container strategy rejected | Set `runtime` to `podman` or `docker`; `systemd` is only valid for native/static. |
+| Compose or Dockerfile deploy cannot reach `docker` | The `lithium` service user needs daemon access (for example membership in the `docker` group). Verify `runuser -u lithium -- docker info` and restart `lithiumd`. |
+| Native app fails with `status=200/CHDIR` after a host upgrade | Shared parents must be `0711`; reinstall with the current `tmpfiles` layout and check `/var/lib/lithium` and `/var/lib/lithium/apps`. |
 | Railpack rejected | Only Railpack 0.x is supported; check `railpack --version` matches `railpack_path`. |
 | Compose file rejected | Only the documented Compose subset is accepted; unsupported keys are errors. |
 | Database integrity failure at start | Restore the latest backup offline (`lithium backup restore <file> --yes` with `lithiumd` stopped). |
@@ -98,5 +100,5 @@ your own distribution and workload before quoting a figure.
 4. Replace `/run/lithium/cli.token` by restarting `lithiumd` after removing the
    file.
 5. Review `/etc/systemd/system/lithium-app-*.service`,
-   `/etc/lithium/apps/*.env` and `/etc/lithium/caddy/Caddyfile` for unexpected
-   content.
+   `/var/lib/lithium/apps/*/config/environment` and
+   `/etc/lithium/caddy/Caddyfile` for unexpected content.

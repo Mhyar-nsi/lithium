@@ -5,7 +5,9 @@ Lithium stores its own control-plane data in either **SQLite** or
 later with a verified offline migration. This database stores applications,
 deployments, env vars, domains, volumes, users, sessions, webhook secrets and
 delivery records, settings and audit events. It is unrelated to the databases
-that deployed applications use.
+that deployed applications use; PostgreSQL, MySQL/MariaDB, MongoDB, Redis,
+RabbitMQ, NATS and S3-compatible storage for applications are user-managed
+services. See [Application databases and services](deployment/application-services.md).
 
 ## Backend abstraction
 
@@ -256,3 +258,8 @@ transitions and prune, concurrent access through the pool, pool connection
 limit, sqlite→PostgreSQL migration with exact checksum equality, PostgreSQL
 backup/restore, tampered backup rejection, PostgreSQL→SQLite migration and
 bounded retry failure (with no password in the error text).
+
+On the acceptance VM these ignored tests passed against an isolated
+PostgreSQL 16 container (`lithium-acceptance-pg-test`): 3 passed, 0 failed.
+The live SQLite control plane also produced a valid backup with
+`lithium backup create`. See [Acceptance testing](testing/acceptance.md).

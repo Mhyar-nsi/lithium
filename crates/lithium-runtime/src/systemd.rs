@@ -51,9 +51,9 @@ pub fn render_unit(spec: &UnitSpec<'_>) -> String {
     out.push_str("Type=simple\n");
     out.push_str(&format!("User={user}\n"));
     out.push_str(&format!("Group={user}\n"));
-    // The lithium group owns /var/lib/lithium with mode 0750, so the app user
-    // needs it to traverse the data and release directories.
-    out.push_str("SupplementaryGroups=lithium\n");
+    // Each application can traverse only its own release and data directories.
+    // It deliberately has no supplementary group that could read the
+    // control-plane database, helper socket or other applications' files.
     out.push_str(&format!(
         "WorkingDirectory={}\n",
         unit_path(spec.release_dir)
@@ -346,6 +346,16 @@ impl RuntimeProvider for SystemdProvider {
         }
         self.ops.install_unit(&config.app_id, &unit)?;
         self.ops.daemon_reload()?;
+        // Enable applications so they start after a host reboot. Disabled
+        // applications are installed but kept from autostarting until enabled.
+        self.ops.unit_action(
+            &config.app_id,
+            if config.enabled {
+                UnitAction::Enable
+            } else {
+                UnitAction::Disable
+            },
+        )?;
         Ok(())
     }
 
@@ -370,6 +380,7 @@ impl RuntimeProvider for SystemdProvider {
 
     fn remove(&self, app_id: &str) -> Result<()> {
         let _ = self.ops.unit_action(app_id, UnitAction::Stop);
+        let _ = self.ops.unit_action(app_id, UnitAction::Disable);
         self.ops.remove_unit(app_id)?;
         let _ = self.ops.daemon_reload();
         Ok(())
@@ -452,7 +463,7 @@ mod tests {
         let unit = render_unit(&spec(&resources, &writable));
         assert!(unit.contains("Description=lithium-app-demo.service"));
         assert!(unit.contains("User=lithium-demo"));
-        assert!(unit.contains("SupplementaryGroups=lithium"));
+        assert!(!unit.contains("SupplementaryGroups="));
         assert!(unit.contains("WorkingDirectory=/var/lib/lithium/apps/demo/releases/abc"));
         assert!(unit.contains("ExecStart=/bin/sh -c \"node server.js\""));
         assert!(unit.contains("MemoryHigh=256M"));
@@ -507,6 +518,7 @@ mod tests {
             restart_policy: "on-failure".into(),
             startup_timeout_secs: 30,
             shutdown_timeout_secs: 15,
+            enabled: true,
         };
         provider.prepare(&config).unwrap();
         assert!(ops.installed_unit("demo").unwrap().contains("ExecStart="));
@@ -537,6 +549,7 @@ mod tests {
             restart_policy: "on-failure".into(),
             startup_timeout_secs: 30,
             shutdown_timeout_secs: 15,
+            enabled: true,
         };
         assert!(matches!(
             provider.prepare(&config),

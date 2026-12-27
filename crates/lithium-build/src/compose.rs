@@ -540,6 +540,16 @@ fn compose_base_args(file: &Path, project: &str) -> Vec<String> {
     ]
 }
 
+/// Arguments for `compose up`. `--build` rebuilds local images so a
+/// redeployment always runs the Dockerfile from the new release.
+fn compose_up_args(file: &Path, project: &str) -> Vec<String> {
+    let mut args = compose_base_args(file, project);
+    args.push("up".into());
+    args.push("-d".into());
+    args.push("--build".into());
+    args
+}
+
 /// Start a Compose project.
 #[allow(clippy::too_many_arguments)]
 pub fn compose_up(
@@ -553,9 +563,7 @@ pub fn compose_up(
     logs: &LogSink,
 ) -> Result<RunOutcome> {
     let program = runtime_program(runtime)?;
-    let mut args = compose_base_args(file, project);
-    args.push("up".into());
-    args.push("-d".into());
+    let args = compose_up_args(file, project);
     run_logged(
         program,
         &args,
@@ -786,5 +794,34 @@ networks:
         assert!(validate_compose("services: {}\n").is_err());
         assert!(validate_compose("services:\n  web:\n    ports: []\n").is_err());
         assert!(validate_compose("not yaml: [").is_err());
+    }
+
+    #[test]
+    fn compose_up_rebuilds_local_images() {
+        let file = Path::new("/tmp/compose.yaml");
+        let args = compose_up_args(file, "lithium-demo");
+        assert!(args.contains(&"up".to_string()), "{args:?}");
+        assert!(args.contains(&"-d".to_string()), "{args:?}");
+        assert!(args.contains(&"--build".to_string()), "{args:?}");
+        assert!(args.contains(&"lithium-demo".to_string()), "{args:?}");
+    }
+
+    #[test]
+    fn integration_fixture_compose_files_are_valid() {
+        let node = validate_compose(include_str!(
+            "../../../tests/fixtures/integration/node-postgres-redis/compose.yaml"
+        ))
+        .unwrap();
+        assert_eq!(node.services.len(), 4, "{:?}", node.services);
+        let matrix = validate_compose(include_str!(
+            "../../../tests/fixtures/integration/service-matrix/compose.yaml"
+        ))
+        .unwrap();
+        assert_eq!(matrix.services.len(), 7, "{:?}", matrix.services);
+        let host = validate_compose(include_str!(
+            "../../../tests/fixtures/integration/host-services/compose.yaml"
+        ))
+        .unwrap();
+        assert_eq!(host.services.len(), 2, "{:?}", host.services);
     }
 }
